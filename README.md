@@ -8,6 +8,10 @@ L'outil permet d'explorer un quartier de 300 m × 300 m (~500 000 points), d'év
 
 ## Fonctionnalités
 
+- **Navigation par adresse (France entière)** (`src/geocoding.ts`, `src/copcLoader.ts`) :
+  - Recherche d'adresse avec autocomplétion via l'**API Adresse (BAN)** (coordonnées Lambert-93 directes).
+  - Résolution de la dalle IGN via le flux **WFS Géoplateforme** (`IGNF_LIDAR-HD_METADONNEE:metadata`).
+  - Streaming **COPC** (`copc` + `laz-perf` WASM) via HTTP Range Requests autour de l'adresse recherchée.
 - **Rendu GPU haute performance (`BufferGeometry` + GLSL)** :
   - 500 000 points à 60 FPS via un format binaire léger (`.bin` 48 octets d'en-tête + `Float32Array` positions + `Uint8Array` classifications).
   - Taille adaptative à la distance, filtrage par classe IGN et coupe dynamique en altitude côté vertex shader.

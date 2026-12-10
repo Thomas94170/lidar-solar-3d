@@ -1,6 +1,8 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { loadCopcNeighborhood } from './copcLoader';
+import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
 import { createPointPicker, type PointPicker } from './picker';
@@ -23,6 +25,10 @@ async function init(): Promise<void> {
   const inspectorEl = document.getElementById('inspector');
   const legendEl = document.getElementById('legend');
   const sunInfoEl = document.getElementById('sun-info');
+  const addressForm = document.getElementById('address-form') as HTMLFormElement | null;
+  const addressInput = document.getElementById('address-input') as HTMLInputElement | null;
+  const addressSubmit = document.getElementById('address-submit') as HTMLButtonElement | null;
+  const suggestionsEl = document.getElementById('address-suggestions') as HTMLUListElement | null;
   if (
     !container ||
     !statsEl ||
@@ -30,7 +36,11 @@ async function init(): Promise<void> {
     !solarMetricsEl ||
     !inspectorEl ||
     !legendEl ||
-    !sunInfoEl
+    !sunInfoEl ||
+    !addressForm ||
+    !addressInput ||
+    !addressSubmit ||
+    !suggestionsEl
   ) {
     return;
   }
@@ -324,6 +334,141 @@ async function init(): Promise<void> {
       onSunChange: updateSolar,
       onColorModeChange: updateLegend,
       onCameraPreset: setCameraPreset,
+    });
+
+    // Navigation par adresse (BAN + WFS IGN + streaming COPC)
+    const loadAddressScene = async (candidate: AddressCandidate) => {
+      if (!pointMaterial) return;
+      suggestionsEl.hidden = true;
+      addressInput.value = candidate.label;
+      addressSubmit.disabled = true;
+
+      try {
+        statsEl.textContent = `Recherche de la dalle IGN pour ${candidate.city || candidate.label}…`;
+        const tileInfo = await findIgnCopcTile(candidate.x, candidate.y);
+        if (!tileInfo) {
+          statsEl.textContent = `Aucune dalle LiDAR HD IGN disponible pour "${candidate.label}".`;
+          return;
+        }
+
+        const cloud = await loadCopcNeighborhood(
+          tileInfo.copcUrl,
+          candidate.x,
+          candidate.y,
+          baseUrl,
+          {
+            radiusM: 175,
+            maxPoints: 450_000,
+            onProgress: (msg) => {
+              statsEl.textContent = `${tileInfo.tileCode} · ${msg}`;
+            },
+          }
+        );
+
+        // Nettoyage de la scène précédente (multi-tuiles ou mono-fichier)
+        if (tileManager) {
+          scene.remove(tileManager.group);
+          tileManager.dispose();
+          tileManager = null;
+        }
+        if (singleMesh) {
+          scene.remove(singleMesh);
+          singleMesh.geometry.dispose();
+          singleMesh = null;
+        }
+
+        minY = cloud.metadata.minY;
+        maxY = cloud.metadata.maxY;
+        fallbackMeta = cloud.metadata;
+
+        pointMaterial.uniforms.uMinY.value = minY;
+        pointMaterial.uniforms.uMaxY.value = maxY;
+        pointMaterial.uniforms.uMaxHeightFilter.value = Math.ceil(maxY) + 1;
+
+        singleMetrics = computeUrbanMetrics(cloud.geometry);
+        singleRoofData = computeRoofNormals(cloud.geometry);
+
+        singleMesh = new THREE.Points(cloud.geometry, pointMaterial);
+        singleMesh.userData.tileMetadata = cloud.metadata;
+        scene.add(singleMesh);
+
+        grid.position.set(0, -0.05, 0);
+        controls.target.set(0, 6, 0);
+        camera.position.set(160, 120, 180);
+        controls.update();
+
+        renderUrbanMetrics(
+          singleMetrics.canopyCoverPct,
+          singleMetrics.buildingCoverPct,
+          singleMetrics.vegCoverPct,
+          singleMetrics.maxBuildingHeight
+        );
+        updateSolar(currentHour, currentMonth);
+        statsEl.textContent =
+          `COPC ${tileInfo.tileCode} · ${cloud.metadata.pointCount.toLocaleString('fr-FR')} pts · ` +
+          `${(singleMetrics.analyzedAreaM2 / 10000).toFixed(2)} ha`;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        statsEl.textContent = `Erreur COPC : ${msg}`;
+        console.error(err);
+      } finally {
+        addressSubmit.disabled = false;
+      }
+    };
+
+    let debounceTimer: number | undefined;
+    let lastCandidates: AddressCandidate[] = [];
+
+    addressInput.addEventListener('input', () => {
+      window.clearTimeout(debounceTimer);
+      const q = addressInput.value.trim();
+      if (q.length < 3) {
+        suggestionsEl.hidden = true;
+        lastCandidates = [];
+        return;
+      }
+      debounceTimer = window.setTimeout(async () => {
+        try {
+          lastCandidates = await searchFrenchAddress(q);
+          if (lastCandidates.length === 0) {
+            suggestionsEl.hidden = true;
+            return;
+          }
+          suggestionsEl.innerHTML = lastCandidates
+            .map((c, idx) => `<li data-idx="${idx}">${c.label}</li>`)
+            .join('');
+          suggestionsEl.hidden = false;
+        } catch {
+          suggestionsEl.hidden = true;
+        }
+      }, 280);
+    });
+
+    suggestionsEl.addEventListener('click', (e) => {
+      const li = (e.target as HTMLElement).closest('li');
+      if (!li) return;
+      const idx = Number(li.dataset.idx);
+      const candidate = lastCandidates[idx];
+      if (candidate) {
+        void loadAddressScene(candidate);
+      }
+    });
+
+    addressForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = addressInput.value.trim();
+      if (!q) return;
+      try {
+        const candidates = lastCandidates.length > 0 ? lastCandidates : await searchFrenchAddress(q);
+        if (candidates.length > 0) {
+          await loadAddressScene(candidates[0]);
+        } else {
+          statsEl.textContent = `Adresse introuvable : "${q}"`;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        statsEl.textContent = `Erreur géocodage : ${msg}`;
+      }
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
