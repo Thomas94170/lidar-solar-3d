@@ -43,7 +43,7 @@ async function init(): Promise<void> {
   let pointMaterial: THREE.ShaderMaterial | null = null;
 
   try {
-    const { geometry, metadata } = await loadLidarBin('/sample.bin');
+    const { geometry, metadata } = await loadLidarBin(`${import.meta.env.BASE_URL}sample.bin`);
 
     pointMaterial = new THREE.ShaderMaterial({
       vertexShader,
