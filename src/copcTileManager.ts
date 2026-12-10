@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadCopcNeighborhood } from './copcLoader';
-import { findIgnCopcTile } from './geocoding';
+import { findIgnCopcTilesInBBox } from './geocoding';
 import type { LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
 import { computeRoofNormals, type RoofAnalysisData } from './solar';
@@ -153,22 +153,29 @@ export class CopcTileManager {
         const targetLambertY = this.originLambertY - centerZ;
 
         try {
-          const tileInfo = await findIgnCopcTile(targetLambertX, targetLambertY);
-          if (!tileInfo) {
+          const half = COPC_TILE_SIZE_M * 0.5;
+          const tilesInfo = await findIgnCopcTilesInBBox(
+            targetLambertX - half,
+            targetLambertY - half,
+            targetLambertX + half,
+            targetLambertY + half
+          );
+          if (tilesInfo.length === 0) {
             this.failedKeys.add(key);
             continue;
           }
 
+          const tileLabel = tilesInfo.map((t) => t.tileCode).join('+');
           const cloud = await loadCopcNeighborhood(
-            tileInfo.copcUrl,
+            tilesInfo.map((t) => t.copcUrl),
             targetLambertX,
             targetLambertY,
             this.baseUrl,
             {
-              radiusM: COPC_TILE_SIZE_M * 0.5,
-              maxPoints: 110_000,
+              radiusM: half,
+              maxPoints: 90_000,
               referenceMinZ: this.referenceMinZ,
-              onProgress: (msg) => this.onTilesChanged(`${tileInfo.tileCode} · ${msg}`),
+              onProgress: (msg) => this.onTilesChanged(`${tileLabel} · ${msg}`),
             }
           );
 

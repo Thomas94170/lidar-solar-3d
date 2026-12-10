@@ -129,7 +129,7 @@ function nodeIntersects2DBox(
  * + décompression laz-perf WASM, et retourne une BufferGeometry recentrée autour de (targetX, targetY).
  */
 export async function loadCopcNeighborhood(
-  copcUrl: string,
+  copcUrls: string | string[],
   targetX: number,
   targetY: number,
   baseUrl: string,
@@ -140,131 +140,125 @@ export async function loadCopcNeighborhood(
     onProgress?: (status: string) => void;
   }
 ): Promise<LidarCloudData> {
+  const urls = Array.isArray(copcUrls) ? copcUrls : [copcUrls];
   const radiusM = options?.radiusM ?? 100;
-  const maxPoints = options?.maxPoints ?? 120_000;
+  const maxPoints = options?.maxPoints ?? 100_000;
   const onProgress = options?.onProgress;
 
-  const getter = createRateLimitedGetter(copcUrl, onProgress);
-
-  let cached = copcIndexCache.get(copcUrl);
-  const lazPerf = await getLazPerf(baseUrl);
-
-  if (!cached) {
-    onProgress?.('Lecture de l’en-tête COPC…');
-    const copc = await Copc.create(getter);
-    cached = { copc, pages: new Map() };
-    copcIndexCache.set(copcUrl, cached);
-  }
-
-  const { copc, pages } = cached;
   const minX = targetX - radiusM;
   const maxX = targetX + radiusM;
   const minY = targetY - radiusM;
   const maxY = targetY + radiusM;
 
-  const collectedNodes: ParsedNodeKey[] = [];
-  const pendingPages: Array<{ key: string; page: Hierarchy.Page }> = [
-    { key: '0-0-0-0', page: copc.info.rootHierarchyPage },
-  ];
-
-  while (pendingPages.length > 0 && collectedNodes.length < 300) {
-    const current = pendingPages.shift()!;
-    let subtree = pages.get(current.key);
-    if (!subtree) {
-      subtree = await Copc.loadHierarchyPage(getter, current.page);
-      pages.set(current.key, subtree);
-    }
-
-    for (const [k, node] of Object.entries(subtree.nodes)) {
-      if (!node || node.pointCount <= 0) continue;
-      const parsed = parseNodeKey(k);
-      if (
-        nodeIntersects2DBox(
-          copc.info.cube,
-          parsed.depth,
-          parsed.ix,
-          parsed.iy,
-          minX,
-          maxX,
-          minY,
-          maxY
-        )
-      ) {
-        collectedNodes.push({ key: k, ...parsed, node });
-      }
-    }
-
-    for (const [pk, page] of Object.entries(subtree.pages)) {
-      if (!page) continue;
-      const parsed = parseNodeKey(pk);
-      if (
-        nodeIntersects2DBox(
-          copc.info.cube,
-          parsed.depth,
-          parsed.ix,
-          parsed.iy,
-          minX,
-          maxX,
-          minY,
-          maxY
-        )
-      ) {
-        pendingPages.push({ key: pk, page });
-      }
-    }
-  }
-
-  collectedNodes.sort((a, b) => a.depth - b.depth);
-
-  const selectedNodes: ParsedNodeKey[] = [];
-  let estimatedRawPoints = 0;
-  for (const item of collectedNodes) {
-    selectedNodes.push(item);
-    estimatedRawPoints += item.node.pointCount;
-    if (estimatedRawPoints >= maxPoints * 1.35) break;
-  }
-
-  if (selectedNodes.length === 0) {
-    throw new Error('Aucun nœud COPC trouvé autour de cette zone.');
-  }
+  const lazPerf = await getLazPerf(baseUrl);
 
   const rawX: number[] = [];
   const rawY: number[] = [];
   const rawZ: number[] = [];
   const rawCls: number[] = [];
 
-  for (let i = 0; i < selectedNodes.length; i++) {
-    onProgress?.(`Streaming COPC (${i + 1}/${selectedNodes.length} blocs)…`);
+  const maxPointsPerUrl = Math.ceil(maxPoints / Math.max(1, urls.length));
 
-    let view;
-    try {
-      view = await Copc.loadPointDataView(getter, copc, selectedNodes[i].node, {
-        lazPerf,
-        include: ['X', 'Y', 'Z', 'Classification'],
-      });
-    } catch (err) {
-      lazPerfPromise = null;
-      throw err;
+  for (const copcUrl of urls) {
+    const getter = createRateLimitedGetter(copcUrl, onProgress);
+
+    let cached = copcIndexCache.get(copcUrl);
+    if (!cached) {
+      onProgress?.('Lecture de l’en-tête COPC…');
+      const copc = await Copc.create(getter);
+      cached = { copc, pages: new Map() };
+      copcIndexCache.set(copcUrl, cached);
     }
 
-    const getX = view.getter('X');
-    const getY = view.getter('Y');
-    const getZ = view.getter('Z');
-    const getCls = view.getter('Classification');
+    const { copc, pages } = cached;
+    const collectedNodes: ParsedNodeKey[] = [];
+    const pendingPages: Array<{ key: string; page: Hierarchy.Page }> = [
+      { key: '0-0-0-0', page: copc.info.rootHierarchyPage },
+    ];
 
-    for (let p = 0; p < view.pointCount; p++) {
-      const px = getX(p);
-      const py = getY(p);
-      if (px < minX || px > maxX || py < minY || py > maxY) continue;
+    while (pendingPages.length > 0 && collectedNodes.length < 300) {
+      const current = pendingPages.shift()!;
+      let subtree = pages.get(current.key);
+      if (!subtree) {
+        subtree = await Copc.loadHierarchyPage(getter, current.page);
+        pages.set(current.key, subtree);
+      }
 
-      rawX.push(px);
-      rawY.push(py);
-      rawZ.push(getZ(p));
-      rawCls.push(getCls(p));
-      if (rawX.length >= maxPoints) break;
+      for (const [k, node] of Object.entries(subtree.nodes)) {
+        if (!node || node.pointCount <= 0) continue;
+        const parsed = parseNodeKey(k);
+        if (
+          nodeIntersects2DBox(
+            copc.info.cube,
+            parsed.depth,
+            parsed.ix,
+            parsed.iy,
+            minX,
+            maxX,
+            minY,
+            maxY
+          )
+        ) {
+          collectedNodes.push({ key: k, ...parsed, node });
+        }
+      }
+
+      for (const [pk, page] of Object.entries(subtree.pages)) {
+        if (!page) continue;
+        const parsed = parseNodeKey(pk);
+        if (
+          nodeIntersects2DBox(
+            copc.info.cube,
+            parsed.depth,
+            parsed.ix,
+            parsed.iy,
+            minX,
+            maxX,
+            minY,
+            maxY
+          )
+        ) {
+          pendingPages.push({ key: pk, page });
+        }
+      }
     }
 
-    if (rawX.length >= maxPoints) break;
+    collectedNodes.sort((a, b) => a.depth - b.depth);
+    let urlCollectedPoints = 0;
+
+    for (let i = 0; i < collectedNodes.length; i++) {
+      if (urlCollectedPoints >= maxPointsPerUrl || rawX.length >= maxPoints) break;
+      onProgress?.(`Streaming COPC (${i + 1}/${collectedNodes.length} blocs)…`);
+
+      let view;
+      try {
+        view = await Copc.loadPointDataView(getter, copc, collectedNodes[i].node, {
+          lazPerf,
+          include: ['X', 'Y', 'Z', 'Classification'],
+        });
+      } catch (err) {
+        lazPerfPromise = null;
+        throw err;
+      }
+
+      const getX = view.getter('X');
+      const getY = view.getter('Y');
+      const getZ = view.getter('Z');
+      const getCls = view.getter('Classification');
+
+      for (let p = 0; p < view.pointCount; p++) {
+        const px = getX(p);
+        const py = getY(p);
+        if (px < minX || px > maxX || py < minY || py > maxY) continue;
+
+        rawX.push(px);
+        rawY.push(py);
+        rawZ.push(getZ(p));
+        rawCls.push(getCls(p));
+        urlCollectedPoints++;
+        if (urlCollectedPoints >= maxPointsPerUrl || rawX.length >= maxPoints) break;
+      }
+    }
   }
 
   const pointCount = rawX.length;

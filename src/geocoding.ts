@@ -16,6 +16,7 @@ export interface IgnCopcTileInfo {
 }
 
 const wfsTileCache = new Map<string, IgnCopcTileInfo | null>();
+const wfsBboxCache = new Map<string, IgnCopcTileInfo[]>();
 
 /**
  * Recherche une adresse en France via le service de géocodage Géoplateforme IGN
@@ -110,4 +111,67 @@ export async function findIgnCopcTile(
   };
   wfsTileCache.set(kmKey, info);
   return info;
+}
+
+/**
+ * Retourne toutes les dalles .copc.laz IGN intersectant une BBOX Lambert-93
+ * (gère les zones à cheval sur une frontière de dalle 1 km x 1 km).
+ */
+export async function findIgnCopcTilesInBBox(
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number
+): Promise<IgnCopcTileInfo[]> {
+  // Clé de cache basée sur les cellules 1 km touchées
+  const kx0 = Math.floor(minX / 1000);
+  const ky0 = Math.floor(minY / 1000);
+  const kx1 = Math.floor(maxX / 1000);
+  const ky1 = Math.floor(maxY / 1000);
+  const cacheKey = `${kx0}_${ky0}_${kx1}_${ky1}`;
+
+  if (wfsBboxCache.has(cacheKey)) {
+    return wfsBboxCache.get(cacheKey)!;
+  }
+
+  const bbox = `${minX},${minY},${maxX},${maxY},EPSG:2154`;
+  const url =
+    'https://data.geopf.fr/wfs/ows' +
+    '?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature' +
+    '&TYPENAMES=IGNF_LIDAR-HD_METADONNEE:metadata' +
+    '&OUTPUTFORMAT=application/json&COUNT=4' +
+    `&BBOX=${bbox}`;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Erreur WFS IGN (HTTP ${res.status})`);
+  }
+
+  const data = (await res.json()) as {
+    features?: Array<{
+      properties?: {
+        url_npl?: string;
+        coordonnees_nw?: string;
+        nombre_points?: number;
+        date_edition?: string;
+      };
+    }>;
+  };
+
+  const results: IgnCopcTileInfo[] = [];
+  const seen = new Set<string>();
+  for (const feat of data.features ?? []) {
+    const props = feat.properties;
+    if (!props?.url_npl || seen.has(props.url_npl)) continue;
+    seen.add(props.url_npl);
+    results.push({
+      copcUrl: props.url_npl,
+      tileCode: props.coordonnees_nw ?? 'IGN',
+      totalPoints: props.nombre_points ?? 0,
+      editionDate: props.date_edition ?? '',
+    });
+  }
+
+  wfsBboxCache.set(cacheKey, results);
+  return results;
 }
