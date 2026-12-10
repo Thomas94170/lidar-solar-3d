@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Copc, type Hierarchy } from 'copc';
+import { Copc, type Getter, type Hierarchy } from 'copc';
 import { createLazPerf, type LazPerf } from 'laz-perf';
 import type { LidarCloudData } from './lidarLoader';
 
@@ -13,6 +13,77 @@ function getLazPerf(baseUrl: string): Promise<LazPerf> {
     });
   }
   return lazPerfPromise!;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * Crée un Getter HTTP Range sérialisé avec retry/backoff sur 429/503
+ * afin de ne jamais saturer data.geopf.fr ni envoyer de données corrompues à laz-perf WASM.
+ */
+function createRateLimitedGetter(
+  url: string,
+  onProgress?: (status: string) => void
+): Getter {
+  let queue: Promise<unknown> = Promise.resolve();
+  let lastRequestAt = 0;
+  const MIN_GAP_MS = 90;
+
+  const fetchRange = async (begin: number, end: number): Promise<Uint8Array> => {
+    const expectedLength = end - begin;
+    if (expectedLength <= 0) return new Uint8Array(0);
+
+    const maxRetries = 4;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const waitGap = MIN_GAP_MS - (performance.now() - lastRequestAt);
+      if (waitGap > 0) {
+        await sleep(waitGap);
+      }
+      lastRequestAt = performance.now();
+
+      const res = await fetch(url, {
+        headers: { Range: `bytes=${begin}-${end - 1}` },
+      });
+
+      if (res.status === 429 || res.status === 503) {
+        if (attempt === maxRetries) {
+          throw new Error(
+            `Serveur IGN saturé (HTTP ${res.status}). Réessaie dans quelques secondes.`
+          );
+        }
+        const retryAfter = Number(res.headers.get('Retry-After'));
+        const delayMs =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter * 1000
+            : 800 * Math.pow(2, attempt);
+        onProgress?.(`Limite IGN (429), pause ${(delayMs / 1000).toFixed(1)}s…`);
+        await sleep(delayMs);
+        continue;
+      }
+
+      if (!res.ok) {
+        throw new Error(`Erreur HTTP ${res.status} lors de la lecture COPC`);
+      }
+
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength !== expectedLength && res.status === 206) {
+        throw new Error(
+          `Bloc COPC incomplet (${buf.byteLength}/${expectedLength} octets)`
+        );
+      }
+      return new Uint8Array(buf, 0, Math.min(buf.byteLength, expectedLength));
+    }
+
+    throw new Error('Échec de lecture COPC après plusieurs tentatives.');
+  };
+
+  return (begin: number, end: number): Promise<Uint8Array> => {
+    const task = queue.then(() => fetchRange(begin, end));
+    queue = task.catch(() => undefined);
+    return task;
+  };
 }
 
 interface ParsedNodeKey {
@@ -66,11 +137,13 @@ export async function loadCopcNeighborhood(
   }
 ): Promise<LidarCloudData> {
   const radiusM = options?.radiusM ?? 175;
-  const maxPoints = options?.maxPoints ?? 450_000;
+  const maxPoints = options?.maxPoints ?? 350_000;
   const onProgress = options?.onProgress;
 
+  const getter = createRateLimitedGetter(copcUrl, onProgress);
+
   onProgress?.('Lecture de l’en-tête COPC…');
-  const [copc, lazPerf] = await Promise.all([Copc.create(copcUrl), getLazPerf(baseUrl)]);
+  const [copc, lazPerf] = await Promise.all([Copc.create(getter), getLazPerf(baseUrl)]);
 
   const minX = targetX - radiusM;
   const maxX = targetX + radiusM;
@@ -83,10 +156,9 @@ export async function loadCopcNeighborhood(
     { key: '0-0-0-0', page: copc.info.rootHierarchyPage },
   ];
 
-  // Charge les pages d'octree qui intersectent la zone cible
   while (pendingPages.length > 0 && collectedNodes.length < 300) {
     const current = pendingPages.shift()!;
-    const subtree = await Copc.loadHierarchyPage(copcUrl, current.page);
+    const subtree = await Copc.loadHierarchyPage(getter, current.page);
 
     for (const [k, node] of Object.entries(subtree.nodes)) {
       if (!node || node.pointCount <= 0) continue;
@@ -127,7 +199,6 @@ export async function loadCopcNeighborhood(
     }
   }
 
-  // Tri par profondeur croissante (LOD grossier -> fin) pour remplir rapidement jusqu'à maxPoints
   collectedNodes.sort((a, b) => a.depth - b.depth);
 
   const selectedNodes: ParsedNodeKey[] = [];
@@ -147,41 +218,38 @@ export async function loadCopcNeighborhood(
   const rawZ: number[] = [];
   const rawCls: number[] = [];
 
-  const BATCH_SIZE = 4;
-  for (let i = 0; i < selectedNodes.length; i += BATCH_SIZE) {
-    const batch = selectedNodes.slice(i, i + BATCH_SIZE);
-    onProgress?.(
-      `Streaming COPC (${Math.min(i + batch.length, selectedNodes.length)}/${selectedNodes.length} blocs)…`
-    );
+  for (let i = 0; i < selectedNodes.length; i++) {
+    onProgress?.(`Streaming COPC (${i + 1}/${selectedNodes.length} blocs)…`);
 
-    const views = await Promise.all(
-      batch.map((item) =>
-        Copc.loadPointDataView(copcUrl, copc, item.node, {
-          lazPerf,
-          include: ['X', 'Y', 'Z', 'Classification'],
-        })
-      )
-    );
+    let view;
+    try {
+      view = await Copc.loadPointDataView(getter, copc, selectedNodes[i].node, {
+        lazPerf,
+        include: ['X', 'Y', 'Z', 'Classification'],
+      });
+    } catch (err) {
+      // Réinitialise l'instance WASM en cas d'abort pour ne pas bloquer les recherches suivantes
+      lazPerfPromise = null;
+      throw err;
+    }
 
-    for (const view of views) {
-      const getX = view.getter('X');
-      const getY = view.getter('Y');
-      const getZ = view.getter('Z');
-      const getCls = view.getter('Classification');
+    const getX = view.getter('X');
+    const getY = view.getter('Y');
+    const getZ = view.getter('Z');
+    const getCls = view.getter('Classification');
 
-      for (let p = 0; p < view.pointCount; p++) {
-        const px = getX(p);
-        const py = getY(p);
-        if (px < minX || px > maxX || py < minY || py > maxY) continue;
+    for (let p = 0; p < view.pointCount; p++) {
+      const px = getX(p);
+      const py = getY(p);
+      if (px < minX || px > maxX || py < minY || py > maxY) continue;
 
-        rawX.push(px);
-        rawY.push(py);
-        rawZ.push(getZ(p));
-        rawCls.push(getCls(p));
-        if (rawX.length >= maxPoints) break;
-      }
+      rawX.push(px);
+      rawY.push(py);
+      rawZ.push(getZ(p));
+      rawCls.push(getCls(p));
       if (rawX.length >= maxPoints) break;
     }
+
     if (rawX.length >= maxPoints) break;
   }
 
