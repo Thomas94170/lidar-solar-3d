@@ -19,7 +19,7 @@ interface LoadedCopcTile {
 
 const COPC_TILE_SIZE_M = 200;
 const LOAD_RADIUS = 1; // Grille 3x3 (600 m x 600 m) autour de la caméra
-const UNLOAD_RADIUS = 2;
+const UNLOAD_RADIUS = 3; // Conserve un historique plus large avant .dispose()
 const FLOATING_ORIGIN_THRESHOLD_M = 400;
 
 /**
