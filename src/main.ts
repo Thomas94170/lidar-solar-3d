@@ -2,6 +2,8 @@ import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { loadLidarBin } from './lidarLoader';
+import { computeUrbanMetrics } from './metrics';
+import { createPointPicker, type PointPicker } from './picker';
 import { createUI } from './ui';
 import vertexShader from './shaders/point.vert.glsl?raw';
 import fragmentShader from './shaders/point.frag.glsl?raw';
@@ -9,7 +11,9 @@ import fragmentShader from './shaders/point.frag.glsl?raw';
 async function init(): Promise<void> {
   const container = document.getElementById('app');
   const statsEl = document.getElementById('stats');
-  if (!container || !statsEl) return;
+  const metricsEl = document.getElementById('canopy-metrics');
+  const inspectorEl = document.getElementById('inspector');
+  if (!container || !statsEl || !metricsEl || !inspectorEl) return;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#0b1120');
@@ -41,9 +45,11 @@ async function init(): Promise<void> {
 
   let pointsMesh: THREE.Points | null = null;
   let pointMaterial: THREE.ShaderMaterial | null = null;
+  let picker: PointPicker | null = null;
 
   try {
     const { geometry, metadata } = await loadLidarBin(`${import.meta.env.BASE_URL}sample.bin`);
+    const metrics = computeUrbanMetrics(geometry);
 
     pointMaterial = new THREE.ShaderMaterial({
       vertexShader,
@@ -63,11 +69,39 @@ async function init(): Promise<void> {
     scene.add(pointsMesh);
 
     createUI(pointMaterial, metadata.minY, metadata.maxY);
+    picker = createPointPicker(
+      scene,
+      camera,
+      renderer.domElement,
+      pointsMesh,
+      pointMaterial,
+      metadata,
+      inspectorEl
+    );
+
+    metricsEl.innerHTML = `
+      <div class="metric-card">
+        <span class="label">Indice Canopée</span>
+        <span class="value">${metrics.canopyCoverPct.toFixed(1)} %</span>
+      </div>
+      <div class="metric-card">
+        <span class="label">Emprise Bâtie</span>
+        <span class="value">${metrics.buildingCoverPct.toFixed(1)} %</span>
+      </div>
+      <div class="metric-card">
+        <span class="label">Végétation Totale</span>
+        <span class="value">${metrics.vegCoverPct.toFixed(1)} %</span>
+      </div>
+      <div class="metric-card">
+        <span class="label">Hauteur Max Bâti</span>
+        <span class="value">${metrics.maxBuildingHeight.toFixed(1)} m</span>
+      </div>
+    `;
 
     statsEl.textContent =
       `${metadata.pointCount.toLocaleString('fr-FR')} points · ` +
-      `Alt. ${metadata.minY.toFixed(1)}m → ${metadata.maxY.toFixed(1)}m · ` +
-      `Origine L93 (${metadata.originX.toFixed(0)}, ${metadata.originY.toFixed(0)})`;
+      `Surface ${(metrics.analyzedAreaM2 / 10000).toFixed(2)} ha · ` +
+      `Alt. ${metadata.minY.toFixed(1)}m → ${metadata.maxY.toFixed(1)}m`;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     statsEl.textContent = `Erreur : ${message}`;
@@ -97,6 +131,7 @@ async function init(): Promise<void> {
   window.addEventListener('beforeunload', () => {
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', onResize);
+    picker?.dispose();
     controls.dispose();
     if (pointsMesh) {
       pointsMesh.geometry.dispose();
