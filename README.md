@@ -30,11 +30,13 @@ L'outil permet d'explorer un quartier de 300 m × 300 m (~500 000 points), d'év
 ```text
 lidar-solar-3d/
 ├── data-prep/
-│   ├── prepare_lidar.py      # Découpe .copc.laz IGN (300m×300m), recentre en Float64 → .bin
+│   ├── prepare_lidar.py      # Découpe .copc.laz IGN (300m×300m) → public/sample.bin
+│   ├── prepare_tiles.py      # Découpe 1+ dalles en grille de tuiles (250m×250m) + manifest.json
 │   ├── generate_sample.py    # Générateur d'échantillon synthétique (sans dépendance)
 │   └── requirements.txt      # laspy[lazrs], numpy
 ├── src/
 │   ├── main.ts               # Scène Three.js, OrbitControls, boucle de rendu, HUD
+│   ├── tileManager.ts        # Streaming spatial (grille 3×3), cache LRU/.dispose(), Floating Origin
 │   ├── lidarLoader.ts        # Lecture binaire directe → BufferGeometry
 │   ├── metrics.ts            # Grille 2D canopée / emprise bâtie
 │   ├── solar.ts              # Modèle solaire, normales toitures, calcul kWc
@@ -74,5 +76,9 @@ npm run dev
    source data-prep/.venv/bin/activate
    pip install -r data-prep/requirements.txt
 
+   # Mode tuiles 1 km²+ (streaming dynamique + Floating Origin)
+   python data-prep/prepare_tiles.py chemin/vers/dalle*.copc.laz -o public/tiles
+
+   # Ou mode extrait unique (300m x 300m)
    python data-prep/prepare_lidar.py chemin/vers/dalle.copc.laz -o public/sample.bin
    ```

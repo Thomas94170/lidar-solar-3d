@@ -206,32 +206,37 @@ export function evaluateSolarPotential(
   elevationDeg: number,
   azimuthDeg: number
 ): SolarPotentialMetrics {
-  const totalRoofAreaM2 = roofData.roofCellCount * roofData.cellAreaM2;
+  return evaluateSolarPotentialBatch([roofData], sunDir, elevationDeg, azimuthDeg);
+}
 
-  if (sunDir.y <= 0.05 || roofData.roofCellCount === 0) {
-    return {
-      sunElevationDeg: elevationDeg,
-      sunAzimuthDeg: azimuthDeg,
-      totalRoofAreaM2,
-      favorableRoofAreaM2: 0,
-      favorableRatioPct: 0,
-      estimatedPeakKw: 0,
-    };
-  }
+export function evaluateSolarPotentialBatch(
+  roofDatasets: RoofAnalysisData[],
+  sunDir: THREE.Vector3,
+  elevationDeg: number,
+  azimuthDeg: number
+): SolarPotentialMetrics {
+  let totalRoofAreaM2 = 0;
+  let favorableRoofAreaM2 = 0;
+  const isDaylight = sunDir.y > 0.05;
 
-  let favorableCells = 0;
-  const normals = roofData.cellNormals;
-  for (let i = 0; i < roofData.roofCellCount; i++) {
-    const nx = normals[i * 3];
-    const ny = normals[i * 3 + 1];
-    const nz = normals[i * 3 + 2];
-    const cosTheta = nx * sunDir.x + ny * sunDir.y + nz * sunDir.z;
-    if (cosTheta >= 0.45) {
-      favorableCells++;
+  for (const roofData of roofDatasets) {
+    totalRoofAreaM2 += roofData.roofCellCount * roofData.cellAreaM2;
+    if (!isDaylight || roofData.roofCellCount === 0) continue;
+
+    let favorableCells = 0;
+    const normals = roofData.cellNormals;
+    for (let i = 0; i < roofData.roofCellCount; i++) {
+      const nx = normals[i * 3];
+      const ny = normals[i * 3 + 1];
+      const nz = normals[i * 3 + 2];
+      const cosTheta = nx * sunDir.x + ny * sunDir.y + nz * sunDir.z;
+      if (cosTheta >= 0.45) {
+        favorableCells++;
+      }
     }
+    favorableRoofAreaM2 += favorableCells * roofData.cellAreaM2;
   }
 
-  const favorableRoofAreaM2 = favorableCells * roofData.cellAreaM2;
   const favorableRatioPct =
     totalRoofAreaM2 > 0 ? (favorableRoofAreaM2 / totalRoofAreaM2) * 100 : 0;
 

@@ -22,20 +22,21 @@ function classToVisibilityIndex(cls: number): number {
 }
 
 export interface PointPicker {
+  shiftMarker: (dx: number, dz: number) => void;
   dispose: () => void;
 }
 
 /**
- * Permet d'inspecter un point LiDAR au clic via THREE.Raycaster tout en respectant
- * les filtres actifs (classes visibles et coupe en altitude) et sans interférer avec OrbitControls.
+ * Inspecte un point LiDAR au clic via THREE.Raycaster sur une ou plusieurs tuiles,
+ * en respectant les filtres actifs et sans interférer avec OrbitControls.
  */
 export function createPointPicker(
   scene: THREE.Scene,
   camera: THREE.Camera,
   domElement: HTMLElement,
-  points: THREE.Points,
+  getTargets: () => THREE.Points[],
   material: THREE.ShaderMaterial,
-  metadata: LidarMetadata,
+  fallbackMetadata: LidarMetadata,
   inspectorEl: HTMLElement
 ): PointPicker {
   const raycaster = new THREE.Raycaster();
@@ -53,9 +54,6 @@ export function createPointPicker(
   const pointerDownPos = new THREE.Vector2();
   const ndc = new THREE.Vector2();
 
-  const posAttr = points.geometry.getAttribute('position') as THREE.BufferAttribute;
-  const clsAttr = points.geometry.getAttribute('aClassification') as THREE.BufferAttribute;
-
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     pointerDownPos.set(e.clientX, e.clientY);
@@ -65,20 +63,26 @@ export function createPointPicker(
     if (e.button !== 0) return;
     const dx = e.clientX - pointerDownPos.x;
     const dy = e.clientY - pointerDownPos.y;
-    if (dx * dx + dy * dy > 25) return; // Drag de caméra, on ignore
+    if (dx * dx + dy * dy > 25) return;
+
+    const targets = getTargets();
+    if (targets.length === 0) return;
 
     const rect = domElement.getBoundingClientRect();
     ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
     raycaster.setFromCamera(ndc, camera);
-    const intersects = raycaster.intersectObject(points, false);
+    const intersects = raycaster.intersectObjects(targets, false);
 
     const visibility = material.uniforms.uClassVisibility.value as number[];
     const maxHeight = material.uniforms.uMaxHeightFilter.value as number;
 
     const hit = intersects.find((item) => {
       if (item.index === undefined) return false;
+      const mesh = item.object as THREE.Points;
+      const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const clsAttr = mesh.geometry.getAttribute('aClassification') as THREE.BufferAttribute;
       const y = posAttr.getY(item.index);
       const cls = clsAttr.getX(item.index);
       const visIdx = classToVisibilityIndex(cls);
@@ -92,18 +96,27 @@ export function createPointPicker(
       return;
     }
 
+    const hitMesh = hit.object as THREE.Points;
+    const posAttr = hitMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const clsAttr = hitMesh.geometry.getAttribute('aClassification') as THREE.BufferAttribute;
+    const meta = (hitMesh.userData.tileMetadata as LidarMetadata | undefined) ?? fallbackMetadata;
+
     const idx = hit.index;
     const lx = posAttr.getX(idx);
     const ly = posAttr.getY(idx);
     const lz = posAttr.getZ(idx);
     const cls = clsAttr.getX(idx);
 
-    marker.position.set(lx, ly, lz);
+    marker.position.set(
+      hitMesh.position.x + lx,
+      hitMesh.position.y + ly,
+      hitMesh.position.z + lz
+    );
     marker.visible = true;
 
-    const l93X = metadata.originX + lx;
-    const l93Y = metadata.originY - lz;
-    const altIgn69 = metadata.originZ + ly;
+    const l93X = meta.originX + lx;
+    const l93Y = meta.originY - lz;
+    const altIgn69 = meta.originZ + ly;
 
     inspectorEl.innerHTML = `
       <div><strong>Classe :</strong> ${formatClassLabel(cls)}</div>
@@ -116,6 +129,12 @@ export function createPointPicker(
   domElement.addEventListener('pointerup', onPointerUp);
 
   return {
+    shiftMarker: (dx: number, dz: number) => {
+      if (marker.visible) {
+        marker.position.x -= dx;
+        marker.position.z -= dz;
+      }
+    },
     dispose: () => {
       domElement.removeEventListener('pointerdown', onPointerDown);
       domElement.removeEventListener('pointerup', onPointerUp);
