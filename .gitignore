@@ -2,6 +2,7 @@ node_modules/
 dist/
 data-prep/.venv/
 data-prep/raw/
+public/tiles/
 *.laz
 *.las
 *.zip
