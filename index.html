@@ -9,6 +9,18 @@
     <div id="app"></div>
     <div id="hud">
       <h1>LiDAR Solar 3D</h1>
+      <form id="address-form" class="search-box" autocomplete="off">
+        <div class="search-row">
+          <input
+            id="address-input"
+            type="text"
+            placeholder="Adresse en France (ex: 10 rue de Rivoli, Paris)"
+            aria-label="Rechercher une adresse en France"
+          />
+          <button type="submit" id="address-submit">Aller</button>
+        </div>
+        <ul id="address-suggestions" class="suggestions" hidden></ul>
+      </form>
       <p id="stats">Chargement du nuage de points…</p>
       <div id="canopy-metrics" class="metrics"></div>
       <div id="solar-metrics" class="metrics"></div>

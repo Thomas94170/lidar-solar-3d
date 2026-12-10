@@ -8,13 +8,18 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "copc": "^0.0.9",
+    "laz-perf": "^0.0.7",
     "lil-gui": "^0.20.0",
     "three": "^0.175.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
     "@types/three": "^0.175.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
