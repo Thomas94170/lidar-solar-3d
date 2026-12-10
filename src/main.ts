@@ -116,6 +116,7 @@ async function init(): Promise<void> {
   let tileManager: TileManager | CopcTileManager | null = null;
   let singleMesh: THREE.Points | null = null;
   let picker: PointPicker | null = null;
+  let activateCopcFallbackAtOrigin: (() => void) | null = null;
 
   const baseUrl = import.meta.env.BASE_URL;
   let currentHour = 13.0;
@@ -313,6 +314,56 @@ async function init(): Promise<void> {
         `Surface ${(singleMetrics.analyzedAreaM2 / 10000).toFixed(2)} ha · ` +
         `Alt. ${metadata.minY.toFixed(1)}m → ${metadata.maxY.toFixed(1)}m`;
       updateSolar(currentHour, currentMonth);
+
+      // Si on se déplace au-delà de l'extrait initial (ex. sur GitHub Pages), active le streaming COPC continu
+      activateCopcFallbackAtOrigin = () => {
+        if (!pointMaterial || tileManager) return;
+        activateCopcFallbackAtOrigin = null;
+
+        const refreshCopcHud = (status?: string) => {
+          if (!(tileManager instanceof CopcTileManager) || !pointMaterial) return;
+          const agg = tileManager.getAggregatedStats();
+
+          if (agg.loadedTileCount > 0 && singleMesh) {
+            scene.remove(singleMesh);
+            singleMesh.geometry.dispose();
+            singleMesh = null;
+          }
+
+          if (Number.isFinite(tileManager.minY) && Number.isFinite(tileManager.maxY)) {
+            minY = tileManager.minY;
+            maxY = tileManager.maxY;
+            pointMaterial.uniforms.uMinY.value = minY;
+            pointMaterial.uniforms.uMaxY.value = maxY;
+            pointMaterial.uniforms.uMaxHeightFilter.value = Math.ceil(maxY) + 1;
+          }
+
+          if (agg.loadedTileCount > 0) {
+            renderUrbanMetrics(
+              agg.canopyCoverPct,
+              agg.buildingCoverPct,
+              agg.vegCoverPct,
+              agg.maxBuildingHeight
+            );
+            updateSolar(currentHour, currentMonth);
+          }
+
+          statsEl.textContent = status
+            ? `COPC · ${status} (${agg.loadedTileCount} tuiles)`
+            : `COPC · ${agg.loadedTileCount} tuiles · ${agg.loadedPoints.toLocaleString('fr-FR')} pts · ${(agg.analyzedAreaM2 / 10000).toFixed(1)} ha`;
+        };
+
+        const copcManager = new CopcTileManager(
+          metadata.originX,
+          metadata.originY,
+          baseUrl,
+          pointMaterial,
+          refreshCopcHud
+        );
+        tileManager = copcManager;
+        scene.add(copcManager.group);
+        copcManager.update(controls.target, camera.position);
+      };
     }
 
     picker = createPointPicker(
@@ -352,7 +403,14 @@ async function init(): Promise<void> {
         }
 
         // Nettoyage de la scène précédente (multi-tuiles local, COPC ou mono-fichier)
-        if (tileManager) {
+        if (
+      activateCopcFallbackAtOrigin &&
+      Math.hypot(controls.target.x, controls.target.z) > 60
+    ) {
+      activateCopcFallbackAtOrigin();
+    }
+
+    if (tileManager) {
           scene.remove(tileManager.group);
           tileManager.dispose();
           tileManager = null;
@@ -509,6 +567,13 @@ async function init(): Promise<void> {
       }
     }
     controls.update();
+
+    if (
+      activateCopcFallbackAtOrigin &&
+      Math.hypot(controls.target.x, controls.target.z) > 60
+    ) {
+      activateCopcFallbackAtOrigin();
+    }
 
     if (tileManager) {
       tileManager.update(controls.target, camera.position, (dx, dz) => {
