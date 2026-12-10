@@ -1,7 +1,9 @@
 uniform int uColorMode;
+uniform vec3 uSunDir;
 
 varying float vHeightNorm;
 varying float vClassification;
+varying vec3 vNormal;
 
 vec3 classificationColor(float cls) {
   int c = int(cls + 0.5);
@@ -27,15 +29,46 @@ vec3 altitudeGradient(float t) {
   return mix(c3, c4, (t - 0.75) / 0.25);
 }
 
+vec3 solarGradient(float irradiance) {
+  vec3 c0 = vec3(0.118, 0.106, 0.294); // Ombre / Nord (#1e1b4b)
+  vec3 c1 = vec3(0.616, 0.090, 0.302); // Faible (#9d174d)
+  vec3 c2 = vec3(0.976, 0.451, 0.086); // Moyen (#f97316)
+  vec3 c3 = vec3(0.980, 0.800, 0.082); // Optimal (#facc15)
+
+  if (irradiance < 0.33) return mix(c0, c1, irradiance / 0.33);
+  if (irradiance < 0.66) return mix(c1, c2, (irradiance - 0.33) / 0.33);
+  return mix(c2, c3, (irradiance - 0.66) / 0.34);
+}
+
+vec3 solarPotentialColor(float cls, vec3 normal) {
+  int c = int(cls + 0.5);
+  if (c == 6 && normal.y > 0.35) {
+    if (uSunDir.y <= 0.05) {
+      return vec3(0.10, 0.14, 0.25);
+    }
+    float irradiance = clamp(dot(normalize(normal), normalize(uSunDir)), 0.0, 1.0);
+    return solarGradient(irradiance);
+  }
+  if (c == 3 || c == 4 || c == 5) {
+    return vec3(0.14, 0.24, 0.20);
+  }
+  return vec3(0.20, 0.24, 0.31);
+}
+
 void main() {
   vec2 centered = gl_PointCoord - 0.5;
   if (dot(centered, centered) > 0.25) {
     discard;
   }
 
-  vec3 color = (uColorMode == 0)
-    ? classificationColor(vClassification)
-    : altitudeGradient(vHeightNorm);
+  vec3 color;
+  if (uColorMode == 0) {
+    color = classificationColor(vClassification);
+  } else if (uColorMode == 1) {
+    color = altitudeGradient(vHeightNorm);
+  } else {
+    color = solarPotentialColor(vClassification, vNormal);
+  }
 
   gl_FragColor = vec4(color, 1.0);
 }
