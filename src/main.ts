@@ -5,7 +5,7 @@ import { loadLidarBin } from './lidarLoader';
 import { computeUrbanMetrics } from './metrics';
 import { createPointPicker, type PointPicker } from './picker';
 import { computeRoofNormals, computeSunDirection, evaluateSolarPotential } from './solar';
-import { createUI } from './ui';
+import { createUI, type CameraPreset, type ColorModeName } from './ui';
 import vertexShader from './shaders/point.vert.glsl?raw';
 import fragmentShader from './shaders/point.frag.glsl?raw';
 
@@ -15,7 +15,9 @@ async function init(): Promise<void> {
   const metricsEl = document.getElementById('canopy-metrics');
   const solarMetricsEl = document.getElementById('solar-metrics');
   const inspectorEl = document.getElementById('inspector');
-  if (!container || !statsEl || !metricsEl || !solarMetricsEl || !inspectorEl) return;
+  const legendEl = document.getElementById('legend');
+  const sunInfoEl = document.getElementById('sun-info');
+  if (!container || !statsEl || !metricsEl || !solarMetricsEl || !inspectorEl || !legendEl || !sunInfoEl) return;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#0b1120');
@@ -40,6 +42,36 @@ async function init(): Promise<void> {
   controls.maxPolarAngle = Math.PI * 0.49;
   controls.target.set(0, 6, 0);
   controls.update();
+
+  // Transition fluide de caméra pour les presets
+  let cameraTransition: {
+    targetPos: THREE.Vector3;
+    targetLook: THREE.Vector3;
+  } | null = null;
+
+  const cancelCameraTransition = () => {
+    cameraTransition = null;
+  };
+  controls.addEventListener('start', cancelCameraTransition);
+
+  const setCameraPreset = (preset: CameraPreset) => {
+    if (preset === 'overview') {
+      cameraTransition = {
+        targetPos: new THREE.Vector3(160, 120, 180),
+        targetLook: new THREE.Vector3(0, 6, 0),
+      };
+    } else if (preset === 'top') {
+      cameraTransition = {
+        targetPos: new THREE.Vector3(0, 270, 1),
+        targetLook: new THREE.Vector3(0, 0, 0),
+      };
+    } else {
+      cameraTransition = {
+        targetPos: new THREE.Vector3(110, 38, 125),
+        targetLook: new THREE.Vector3(0, 12, 0),
+      };
+    }
+  };
 
   const grid = new THREE.GridHelper(320, 32, 0x334155, 0x1e293b);
   grid.position.y = -0.05;
@@ -106,6 +138,45 @@ async function init(): Promise<void> {
           <span class="value">${solar.estimatedPeakKw.toFixed(0)} kWc</span>
         </div>
       `;
+
+      sunInfoEl.textContent =
+        sun.direction.y > 0.05
+          ? `Soleil : élév. ${solar.sunElevationDeg.toFixed(0)}° · azimut ${solar.sunAzimuthDeg.toFixed(0)}°`
+          : 'Soleil : sous l’horizon';
+    };
+
+    const updateLegend = (mode: ColorModeName) => {
+      if (mode === 'Classification IGN') {
+        legendEl.className = 'legend';
+        legendEl.innerHTML = `
+          <span><i style="background:#f97316"></i>Bâtiments (6)</span>
+          <span><i style="background:#15803d"></i>Végétation haute (5)</span>
+          <span><i style="background:#22c55e"></i>Végétation moy. (4)</span>
+          <span><i style="background:#84cc16"></i>Végétation basse (3)</span>
+          <span><i style="background:#7c7468"></i>Sol (2)</span>
+          <span><i style="background:#0ea5e9"></i>Eau (9)</span>
+        `;
+      } else if (mode === 'Altitude') {
+        legendEl.className = 'legend-gradient';
+        legendEl.innerHTML = `
+          <div class="legend-bar altitude"></div>
+          <div class="legend-labels">
+            <span>${metadata.minY.toFixed(1)} m</span>
+            <span>Altitude locale</span>
+            <span>${metadata.maxY.toFixed(1)} m</span>
+          </div>
+        `;
+      } else {
+        legendEl.className = 'legend-gradient';
+        legendEl.innerHTML = `
+          <div class="legend-bar solar"></div>
+          <div class="legend-labels">
+            <span>Ombre / Nord</span>
+            <span>Irradiance toiture</span>
+            <span>Optimal</span>
+          </div>
+        `;
+      }
     };
 
     updateSolar(initialHour, initialMonth);
@@ -117,6 +188,8 @@ async function init(): Promise<void> {
       initialHour,
       initialMonth,
       onSunChange: updateSolar,
+      onColorModeChange: updateLegend,
+      onCameraPreset: setCameraPreset,
     });
     picker = createPointPicker(
       scene,
@@ -172,6 +245,18 @@ async function init(): Promise<void> {
   let rafId = 0;
   const animate = () => {
     rafId = requestAnimationFrame(animate);
+    if (cameraTransition) {
+      camera.position.lerp(cameraTransition.targetPos, 0.1);
+      controls.target.lerp(cameraTransition.targetLook, 0.1);
+      if (
+        camera.position.distanceTo(cameraTransition.targetPos) < 0.25 &&
+        controls.target.distanceTo(cameraTransition.targetLook) < 0.25
+      ) {
+        camera.position.copy(cameraTransition.targetPos);
+        controls.target.copy(cameraTransition.targetLook);
+        cameraTransition = null;
+      }
+    }
     controls.update();
     renderer.render(scene, camera);
   };
@@ -181,6 +266,7 @@ async function init(): Promise<void> {
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', onResize);
     picker?.dispose();
+    controls.removeEventListener('start', cancelCameraTransition);
     controls.dispose();
     sunSphereGeom.dispose();
     sunSphereMat.dispose();

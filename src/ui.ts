@@ -1,8 +1,11 @@
 import GUI from 'lil-gui';
 import * as THREE from 'three';
 
+export type ColorModeName = 'Classification IGN' | 'Altitude' | 'Potentiel Solaire';
+export type CameraPreset = 'overview' | 'top' | 'street';
+
 export interface ViewerControls {
-  colorMode: 'Classification IGN' | 'Altitude' | 'Potentiel Solaire';
+  colorMode: ColorModeName;
   pointSize: number;
   maxHeight: number;
   sunHour: number;
@@ -23,10 +26,21 @@ export interface UIOptions {
   initialHour: number;
   initialMonth: number;
   onSunChange: (hour: number, month: number) => void;
+  onColorModeChange: (mode: ColorModeName) => void;
+  onCameraPreset: (preset: CameraPreset) => void;
 }
 
 export function createUI(options: UIOptions): GUI {
-  const { material, minY, maxY, initialHour, initialMonth, onSunChange } = options;
+  const {
+    material,
+    minY,
+    maxY,
+    initialHour,
+    initialMonth,
+    onSunChange,
+    onColorModeChange,
+    onCameraPreset,
+  } = options;
   const gui = new GUI({ title: 'Contrôles LiDAR' });
 
   const state: ViewerControls = {
@@ -59,10 +73,11 @@ export function createUI(options: UIOptions): GUI {
   renderFolder
     .add(state, 'colorMode', ['Classification IGN', 'Altitude', 'Potentiel Solaire'])
     .name('Coloration')
-    .onChange((val: ViewerControls['colorMode']) => {
+    .onChange((val: ColorModeName) => {
       if (val === 'Classification IGN') material.uniforms.uColorMode.value = 0;
       else if (val === 'Altitude') material.uniforms.uColorMode.value = 1;
       else material.uniforms.uColorMode.value = 2;
+      onColorModeChange(val);
     });
 
   renderFolder
@@ -89,6 +104,16 @@ export function createUI(options: UIOptions): GUI {
     .add(state, 'sunMonth', 1, 12, 1)
     .name('Mois (1-12)')
     .onChange(() => onSunChange(state.sunHour, state.sunMonth));
+
+  const cameraActions = {
+    overview: () => onCameraPreset('overview'),
+    top: () => onCameraPreset('top'),
+    street: () => onCameraPreset('street'),
+  };
+  const cameraFolder = gui.addFolder('Caméra');
+  cameraFolder.add(cameraActions, 'overview').name('Vue générale (3/4)');
+  cameraFolder.add(cameraActions, 'top').name('Vue zénithale (2D)');
+  cameraFolder.add(cameraActions, 'street').name('Vue rasante (Toits)');
 
   const classFolder = gui.addFolder('Classes IGN');
   classFolder.add(state, 'showBuildings').name('Bâtiments (6)').onChange(syncClassVisibility);
