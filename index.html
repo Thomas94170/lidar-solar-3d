@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LiDAR Solar 3D — Analyseur Urbain</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <h1>LiDAR Solar 3D</h1>
+      <p id="stats">Chargement du nuage de points…</p>
+      <div class="legend" id="legend">
+        <span><i style="background:#f97316"></i>Bâtiments (6)</span>
+        <span><i style="background:#15803d"></i>Végétation haute (5)</span>
+        <span><i style="background:#22c55e"></i>Végétation moy. (4)</span>
+        <span><i style="background:#84cc16"></i>Végétation basse (3)</span>
+        <span><i style="background:#7c7468"></i>Sol (2)</span>
+        <span><i style="background:#0ea5e9"></i>Eau (9)</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

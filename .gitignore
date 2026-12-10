@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data-prep/.venv/
+data-prep/raw/
+*.laz
+*.las
+*.zip
+.DS_Store
