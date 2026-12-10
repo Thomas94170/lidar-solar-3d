@@ -2,9 +2,11 @@ import GUI from 'lil-gui';
 import * as THREE from 'three';
 
 export interface ViewerControls {
-  colorMode: 'Classification IGN' | 'Altitude';
+  colorMode: 'Classification IGN' | 'Altitude' | 'Potentiel Solaire';
   pointSize: number;
   maxHeight: number;
+  sunHour: number;
+  sunMonth: number;
   showGround: boolean;
   showLowVeg: boolean;
   showMedVeg: boolean;
@@ -14,17 +16,25 @@ export interface ViewerControls {
   showOther: boolean;
 }
 
-export function createUI(
-  material: THREE.ShaderMaterial,
-  minY: number,
-  maxY: number
-): GUI {
+export interface UIOptions {
+  material: THREE.ShaderMaterial;
+  minY: number;
+  maxY: number;
+  initialHour: number;
+  initialMonth: number;
+  onSunChange: (hour: number, month: number) => void;
+}
+
+export function createUI(options: UIOptions): GUI {
+  const { material, minY, maxY, initialHour, initialMonth, onSunChange } = options;
   const gui = new GUI({ title: 'Contrôles LiDAR' });
 
   const state: ViewerControls = {
     colorMode: 'Classification IGN',
     pointSize: 2.4,
     maxHeight: Math.ceil(maxY),
+    sunHour: initialHour,
+    sunMonth: initialMonth,
     showGround: true,
     showLowVeg: true,
     showMedVeg: true,
@@ -47,10 +57,12 @@ export function createUI(
 
   const renderFolder = gui.addFolder('Rendu');
   renderFolder
-    .add(state, 'colorMode', ['Classification IGN', 'Altitude'])
+    .add(state, 'colorMode', ['Classification IGN', 'Altitude', 'Potentiel Solaire'])
     .name('Coloration')
     .onChange((val: ViewerControls['colorMode']) => {
-      material.uniforms.uColorMode.value = val === 'Classification IGN' ? 0 : 1;
+      if (val === 'Classification IGN') material.uniforms.uColorMode.value = 0;
+      else if (val === 'Altitude') material.uniforms.uColorMode.value = 1;
+      else material.uniforms.uColorMode.value = 2;
     });
 
   renderFolder
@@ -66,6 +78,17 @@ export function createUI(
     .onChange((val: number) => {
       material.uniforms.uMaxHeightFilter.value = val;
     });
+
+  const solarFolder = gui.addFolder('Simulation Solaire');
+  solarFolder
+    .add(state, 'sunHour', 6, 21, 0.25)
+    .name('Heure')
+    .onChange(() => onSunChange(state.sunHour, state.sunMonth));
+
+  solarFolder
+    .add(state, 'sunMonth', 1, 12, 1)
+    .name('Mois (1-12)')
+    .onChange(() => onSunChange(state.sunHour, state.sunMonth));
 
   const classFolder = gui.addFolder('Classes IGN');
   classFolder.add(state, 'showBuildings').name('Bâtiments (6)').onChange(syncClassVisibility);

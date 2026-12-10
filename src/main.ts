@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { loadLidarBin } from './lidarLoader';
 import { computeUrbanMetrics } from './metrics';
 import { createPointPicker, type PointPicker } from './picker';
+import { computeRoofNormals, computeSunDirection, evaluateSolarPotential } from './solar';
 import { createUI } from './ui';
 import vertexShader from './shaders/point.vert.glsl?raw';
 import fragmentShader from './shaders/point.frag.glsl?raw';
@@ -12,8 +13,9 @@ async function init(): Promise<void> {
   const container = document.getElementById('app');
   const statsEl = document.getElementById('stats');
   const metricsEl = document.getElementById('canopy-metrics');
+  const solarMetricsEl = document.getElementById('solar-metrics');
   const inspectorEl = document.getElementById('inspector');
-  if (!container || !statsEl || !metricsEl || !inspectorEl) return;
+  if (!container || !statsEl || !metricsEl || !solarMetricsEl || !inspectorEl) return;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#0b1120');
@@ -43,6 +45,12 @@ async function init(): Promise<void> {
   grid.position.y = -0.05;
   scene.add(grid);
 
+  // Indicateur 3D de la position du soleil
+  const sunSphereGeom = new THREE.SphereGeometry(5, 16, 16);
+  const sunSphereMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  const sunSphere = new THREE.Mesh(sunSphereGeom, sunSphereMat);
+  scene.add(sunSphere);
+
   let pointsMesh: THREE.Points | null = null;
   let pointMaterial: THREE.ShaderMaterial | null = null;
   let picker: PointPicker | null = null;
@@ -50,6 +58,11 @@ async function init(): Promise<void> {
   try {
     const { geometry, metadata } = await loadLidarBin(`${import.meta.env.BASE_URL}sample.bin`);
     const metrics = computeUrbanMetrics(geometry);
+    const roofData = computeRoofNormals(geometry);
+
+    const initialHour = 13.0;
+    const initialMonth = 6;
+    const initialSun = computeSunDirection(initialHour, initialMonth);
 
     pointMaterial = new THREE.ShaderMaterial({
       vertexShader,
@@ -62,13 +75,49 @@ async function init(): Promise<void> {
         uMaxHeightFilter: { value: Math.ceil(metadata.maxY) },
         uColorMode: { value: 0 },
         uClassVisibility: { value: [1, 1, 1, 1, 1, 1, 1] },
+        uSunDir: { value: initialSun.direction.clone() },
       },
     });
 
     pointsMesh = new THREE.Points(geometry, pointMaterial);
     scene.add(pointsMesh);
 
-    createUI(pointMaterial, metadata.minY, metadata.maxY);
+    const updateSolar = (hour: number, month: number) => {
+      if (!pointMaterial) return;
+      const sun = computeSunDirection(hour, month);
+      (pointMaterial.uniforms.uSunDir.value as THREE.Vector3).copy(sun.direction);
+      sunSphere.position.copy(sun.direction).multiplyScalar(190);
+      sunSphere.visible = sun.direction.y > 0;
+
+      const solar = evaluateSolarPotential(
+        roofData,
+        sun.direction,
+        sun.elevationDeg,
+        sun.azimuthDeg
+      );
+
+      solarMetricsEl.innerHTML = `
+        <div class="metric-card">
+          <span class="label">Toiture Favorable</span>
+          <span class="value">${solar.favorableRoofAreaM2.toFixed(0)} m² (${solar.favorableRatioPct.toFixed(0)}%)</span>
+        </div>
+        <div class="metric-card">
+          <span class="label">Potentiel PV</span>
+          <span class="value">${solar.estimatedPeakKw.toFixed(0)} kWc</span>
+        </div>
+      `;
+    };
+
+    updateSolar(initialHour, initialMonth);
+
+    createUI({
+      material: pointMaterial,
+      minY: metadata.minY,
+      maxY: metadata.maxY,
+      initialHour,
+      initialMonth,
+      onSunChange: updateSolar,
+    });
     picker = createPointPicker(
       scene,
       camera,
@@ -133,6 +182,8 @@ async function init(): Promise<void> {
     window.removeEventListener('resize', onResize);
     picker?.dispose();
     controls.dispose();
+    sunSphereGeom.dispose();
+    sunSphereMat.dispose();
     if (pointsMesh) {
       pointsMesh.geometry.dispose();
     }

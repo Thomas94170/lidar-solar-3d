@@ -1,4 +1,5 @@
 attribute float aClassification;
+attribute vec3 aNormal;
 
 uniform float uPointSize;
 uniform float uPixelRatio;
@@ -9,6 +10,7 @@ uniform float uClassVisibility[7];
 
 varying float vHeightNorm;
 varying float vClassification;
+varying vec3 vNormal;
 
 int classToIndex(float cls) {
   int c = int(cls + 0.5);
@@ -40,4 +42,5 @@ void main() {
   float span = max(uMaxY - uMinY, 0.001);
   vHeightNorm = clamp((position.y - uMinY) / span, 0.0, 1.0);
   vClassification = aClassification;
+  vNormal = aNormal;
 }
