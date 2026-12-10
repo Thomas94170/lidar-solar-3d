@@ -19,18 +19,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-/**
- * Crée un Getter HTTP Range sérialisé avec retry/backoff sur 429/503
- * afin de ne jamais saturer data.geopf.fr ni envoyer de données corrompues à laz-perf WASM.
- */
+// File globale pour tous les Range requests vers data.geopf.fr afin d'éviter les 429
+let globalQueue: Promise<unknown> = Promise.resolve();
+let lastRequestAt = 0;
+const MIN_GAP_MS = 90;
+
 function createRateLimitedGetter(
   url: string,
   onProgress?: (status: string) => void
 ): Getter {
-  let queue: Promise<unknown> = Promise.resolve();
-  let lastRequestAt = 0;
-  const MIN_GAP_MS = 90;
-
   const fetchRange = async (begin: number, end: number): Promise<Uint8Array> => {
     const expectedLength = end - begin;
     if (expectedLength <= 0) return new Uint8Array(0);
@@ -80,8 +77,8 @@ function createRateLimitedGetter(
   };
 
   return (begin: number, end: number): Promise<Uint8Array> => {
-    const task = queue.then(() => fetchRange(begin, end));
-    queue = task.catch(() => undefined);
+    const task = globalQueue.then(() => fetchRange(begin, end));
+    globalQueue = task.catch(() => undefined);
     return task;
   };
 }
@@ -94,6 +91,13 @@ interface ParsedNodeKey {
   iz: number;
   node: Hierarchy.Node;
 }
+
+interface CachedCopcIndex {
+  copc: Copc;
+  pages: Map<string, Hierarchy.Subtree>;
+}
+
+const copcIndexCache = new Map<string, CachedCopcIndex>();
 
 function parseNodeKey(key: string): { depth: number; ix: number; iy: number; iz: number } {
   const [d, x, y, z] = key.split('-').map(Number);
@@ -121,9 +125,8 @@ function nodeIntersects2DBox(
 }
 
 /**
- * Stream un voisinage (par défaut 350 m x 350 m) depuis un fichier .copc.laz distant
- * via HTTP Range Requests + décompression laz-perf WASM, et retourne une BufferGeometry
- * recentrée autour de (targetX, targetY) en Lambert-93.
+ * Stream un voisinage depuis un fichier .copc.laz distant via HTTP Range Requests
+ * + décompression laz-perf WASM, et retourne une BufferGeometry recentrée autour de (targetX, targetY).
  */
 export async function loadCopcNeighborhood(
   copcUrl: string,
@@ -133,24 +136,32 @@ export async function loadCopcNeighborhood(
   options?: {
     radiusM?: number;
     maxPoints?: number;
+    referenceMinZ?: number;
     onProgress?: (status: string) => void;
   }
 ): Promise<LidarCloudData> {
-  const radiusM = options?.radiusM ?? 175;
-  const maxPoints = options?.maxPoints ?? 350_000;
+  const radiusM = options?.radiusM ?? 100;
+  const maxPoints = options?.maxPoints ?? 120_000;
   const onProgress = options?.onProgress;
 
   const getter = createRateLimitedGetter(copcUrl, onProgress);
 
-  onProgress?.('Lecture de l’en-tête COPC…');
-  const [copc, lazPerf] = await Promise.all([Copc.create(getter), getLazPerf(baseUrl)]);
+  let cached = copcIndexCache.get(copcUrl);
+  const lazPerf = await getLazPerf(baseUrl);
 
+  if (!cached) {
+    onProgress?.('Lecture de l’en-tête COPC…');
+    const copc = await Copc.create(getter);
+    cached = { copc, pages: new Map() };
+    copcIndexCache.set(copcUrl, cached);
+  }
+
+  const { copc, pages } = cached;
   const minX = targetX - radiusM;
   const maxX = targetX + radiusM;
   const minY = targetY - radiusM;
   const maxY = targetY + radiusM;
 
-  onProgress?.('Exploration de l’octree spatial…');
   const collectedNodes: ParsedNodeKey[] = [];
   const pendingPages: Array<{ key: string; page: Hierarchy.Page }> = [
     { key: '0-0-0-0', page: copc.info.rootHierarchyPage },
@@ -158,7 +169,11 @@ export async function loadCopcNeighborhood(
 
   while (pendingPages.length > 0 && collectedNodes.length < 300) {
     const current = pendingPages.shift()!;
-    const subtree = await Copc.loadHierarchyPage(getter, current.page);
+    let subtree = pages.get(current.key);
+    if (!subtree) {
+      subtree = await Copc.loadHierarchyPage(getter, current.page);
+      pages.set(current.key, subtree);
+    }
 
     for (const [k, node] of Object.entries(subtree.nodes)) {
       if (!node || node.pointCount <= 0) continue;
@@ -210,7 +225,7 @@ export async function loadCopcNeighborhood(
   }
 
   if (selectedNodes.length === 0) {
-    throw new Error('Aucun nœud COPC trouvé autour de cette adresse.');
+    throw new Error('Aucun nœud COPC trouvé autour de cette zone.');
   }
 
   const rawX: number[] = [];
@@ -228,7 +243,6 @@ export async function loadCopcNeighborhood(
         include: ['X', 'Y', 'Z', 'Classification'],
       });
     } catch (err) {
-      // Réinitialise l'instance WASM en cas d'abort pour ne pas bloquer les recherches suivantes
       lazPerfPromise = null;
       throw err;
     }
@@ -255,12 +269,15 @@ export async function loadCopcNeighborhood(
 
   const pointCount = rawX.length;
   if (pointCount === 0) {
-    throw new Error('Aucun point LiDAR dans le rayon autour de cette adresse.');
+    throw new Error('Aucun point LiDAR dans cette zone.');
   }
 
-  let minIgnZ = Infinity;
-  for (let i = 0; i < pointCount; i++) {
-    if (rawZ[i] < minIgnZ) minIgnZ = rawZ[i];
+  let refZ = options?.referenceMinZ;
+  if (refZ === undefined) {
+    refZ = Infinity;
+    for (let i = 0; i < pointCount; i++) {
+      if (rawZ[i] < refZ) refZ = rawZ[i];
+    }
   }
 
   const positions = new Float32Array(pointCount * 3);
@@ -270,7 +287,7 @@ export async function loadCopcNeighborhood(
 
   for (let i = 0; i < pointCount; i++) {
     const lx = rawX[i] - targetX;
-    const ly = rawZ[i] - minIgnZ;
+    const ly = rawZ[i] - refZ;
     const lz = -(rawY[i] - targetY);
 
     positions[i * 3] = lx;
@@ -299,7 +316,7 @@ export async function loadCopcNeighborhood(
       maxY: maxYLocal,
       originX: targetX,
       originY: targetY,
-      originZ: minIgnZ,
+      originZ: refZ,
     },
   };
 }

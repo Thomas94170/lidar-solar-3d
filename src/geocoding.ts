@@ -15,18 +15,20 @@ export interface IgnCopcTileInfo {
   editionDate: string;
 }
 
+const wfsTileCache = new Map<string, IgnCopcTileInfo | null>();
+
 /**
- * Recherche une adresse en France via la Base Adresse Nationale (api-adresse.data.gouv.fr)
- * et retourne ses coordonnées Lambert-93 directement exploitables pour le LiDAR IGN.
+ * Recherche une adresse en France via le service de géocodage Géoplateforme IGN
+ * (data.geopf.fr/geocodage) et retourne ses coordonnées Lambert-93.
  */
 export async function searchFrenchAddress(query: string): Promise<AddressCandidate[]> {
-  const trimmed = query.trim();
-  if (trimmed.length < 3) return [];
+  const cleaned = query.replace(/[^\p{L}\p{N}\s,'-]/gu, ' ').trim();
+  if (cleaned.length < 3) return [];
 
-  const url = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(trimmed)}&limit=5`;
+  const url = `https://data.geopf.fr/geocodage/search?q=${encodeURIComponent(cleaned)}&limit=5`;
   const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Erreur géocodage BAN (HTTP ${res.status})`);
+    throw new Error(`Erreur géocodage IGN (HTTP ${res.status})`);
   }
 
   const data = (await res.json()) as {
@@ -57,13 +59,18 @@ export async function searchFrenchAddress(query: string): Promise<AddressCandida
 }
 
 /**
- * Interroge le flux WFS de la Géoplateforme IGN pour trouver la dalle .copc.laz
- * couvrant les coordonnées Lambert-93 données.
+ * Interroge le flux WFS de la Géoplateforme IGN (avec cache par kilomètre carré)
+ * pour trouver la dalle .copc.laz couvrant les coordonnées Lambert-93 données.
  */
 export async function findIgnCopcTile(
   lambertX: number,
   lambertY: number
 ): Promise<IgnCopcTileInfo | null> {
+  const kmKey = `${Math.floor(lambertX / 1000)}_${Math.floor(lambertY / 1000)}`;
+  if (wfsTileCache.has(kmKey)) {
+    return wfsTileCache.get(kmKey) ?? null;
+  }
+
   const pad = 5;
   const bbox = `${lambertX - pad},${lambertY - pad},${lambertX + pad},${lambertY + pad},EPSG:2154`;
   const url =
@@ -90,12 +97,17 @@ export async function findIgnCopcTile(
   };
 
   const props = data.features?.[0]?.properties;
-  if (!props?.url_npl) return null;
+  if (!props?.url_npl) {
+    wfsTileCache.set(kmKey, null);
+    return null;
+  }
 
-  return {
+  const info: IgnCopcTileInfo = {
     copcUrl: props.url_npl,
     tileCode: props.coordonnees_nw ?? 'IGN',
     totalPoints: props.nombre_points ?? 0,
     editionDate: props.date_edition ?? '',
   };
+  wfsTileCache.set(kmKey, info);
+  return info;
 }
