@@ -134,6 +134,147 @@ body,
   color: #f8fafc;
 }
 
+.hud-btn-ai {
+  border-color: rgba(168, 85, 247, 0.5);
+  background: rgba(88, 28, 135, 0.45);
+}
+
+.hud-btn-ai:hover {
+  border-color: #c084fc;
+}
+
+.hud-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.modal-backdrop[hidden] {
+  display: none;
+}
+
+.modal-card {
+  width: min(680px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  overflow-y: auto;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.modal-header h2 {
+  font-size: 16px;
+  color: #f8fafc;
+}
+
+.modal-meta {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 4px;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal-preview {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.modal-body {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #e2e8f0;
+}
+
+.modal-body h3,
+.modal-body h4 {
+  color: #f8fafc;
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.modal-body ul {
+  padding-left: 18px;
+  margin-bottom: 8px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media print {
+  body {
+    background: #ffffff;
+    color: #0f172a;
+  }
+
+  #app,
+  #hud,
+  #minimap,
+  .lil-gui,
+  .modal-close,
+  .modal-actions {
+    display: none !important;
+  }
+
+  .modal-backdrop {
+    position: static;
+    background: #ffffff;
+    padding: 0;
+  }
+
+  .modal-card {
+    box-shadow: none;
+    border: none;
+    background: #ffffff;
+    color: #0f172a;
+    max-height: none;
+    width: 100%;
+  }
+
+  .modal-header h2,
+  .modal-body,
+  .modal-body h3,
+  .modal-body h4 {
+    color: #0f172a;
+  }
+}
+
 .saved-views {
   display: flex;
   flex-direction: column;
