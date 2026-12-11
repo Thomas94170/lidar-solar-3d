@@ -46,7 +46,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // File globale pour tous les Range requests vers data.geopf.fr afin d'éviter les 429
 let globalQueue: Promise<unknown> = Promise.resolve();
 let lastRequestAt = 0;
-const MIN_GAP_MS = 90;
+const MIN_GAP_MS = 35;
 
 function createRateLimitedGetter(
   url: string,

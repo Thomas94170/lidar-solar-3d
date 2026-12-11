@@ -582,7 +582,7 @@ async function init(): Promise<void> {
 
     if (
       activateCopcFallbackAtOrigin &&
-      Math.hypot(controls.target.x, controls.target.z) > 60
+      Math.hypot(controls.target.x, controls.target.z) > 25
     ) {
       activateCopcFallbackAtOrigin();
     }

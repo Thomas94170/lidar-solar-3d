@@ -177,7 +177,7 @@ export class CopcTileManager {
             this.baseUrl,
             {
               radiusM: half,
-              maxPoints: 90_000,
+              maxPoints: 65_000,
               referenceMinZ: this.referenceMinZ,
               signal: this.abortController.signal,
               onProgress: (msg) => this.onTilesChanged(`${tileLabel} · ${msg}`),
