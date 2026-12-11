@@ -5,6 +5,7 @@ uniform float uPointSize;
 uniform float uPixelRatio;
 uniform float uMinY;
 uniform float uMaxY;
+uniform float uMinHeightFilter;
 uniform float uMaxHeightFilter;
 uniform float uClassVisibility[7];
 
@@ -27,7 +28,7 @@ void main() {
   int idx = classToIndex(aClassification);
   float visible = uClassVisibility[idx];
 
-  if (visible < 0.5 || position.y > uMaxHeightFilter) {
+  if (visible < 0.5 || position.y < uMinHeightFilter || position.y > uMaxHeightFilter) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;

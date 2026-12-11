@@ -76,6 +76,7 @@ export function createPointPicker(
     const intersects = raycaster.intersectObjects(targets, false);
 
     const visibility = material.uniforms.uClassVisibility.value as number[];
+    const minHeight = (material.uniforms.uMinHeightFilter?.value as number | undefined) ?? -Infinity;
     const maxHeight = material.uniforms.uMaxHeightFilter.value as number;
 
     const hit = intersects.find((item) => {
@@ -86,7 +87,7 @@ export function createPointPicker(
       const y = posAttr.getY(item.index);
       const cls = clsAttr.getX(item.index);
       const visIdx = classToVisibilityIndex(cls);
-      return visibility[visIdx] >= 0.5 && y <= maxHeight;
+      return visibility[visIdx] >= 0.5 && y >= minHeight && y <= maxHeight;
     });
 
     if (!hit || hit.index === undefined) {

@@ -28,6 +28,17 @@
         <button type="button" id="capture-btn" class="hud-btn">Capture PNG</button>
         <button type="button" id="ai-report-btn" class="hud-btn hud-btn-ai">Rapport IA</button>
       </div>
+      <form id="ai-cmd-form" class="search-box" autocomplete="off">
+        <div class="search-row">
+          <input
+            id="ai-cmd-input"
+            type="text"
+            placeholder="Commande IA (ex: Bâtiments > 15m en mode solaire)"
+            aria-label="Commande IA en langage naturel"
+          />
+          <button type="submit" id="ai-cmd-submit" class="hud-btn-ai">IA</button>
+        </div>
+      </form>
       <div id="saved-views" class="saved-views" hidden></div>
       <p id="stats">Chargement du nuage de points…</p>
       <div id="canopy-metrics" class="metrics"></div>
