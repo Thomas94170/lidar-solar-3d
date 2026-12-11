@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { Copc, type Getter, type Hierarchy } from 'copc';
 import { createLazPerf, type LazPerf } from 'laz-perf';
-import type { LidarCloudData } from './lidarLoader';
+import type { LidarCloudData, LidarMetadata } from './lidarLoader';
+
+export interface CopcRawData {
+  positions: Float32Array;
+  classifications: Uint8Array;
+  metadata: LidarMetadata;
+}
 
 let lazPerfPromise: Promise<LazPerf> | null = null;
 
@@ -15,8 +21,25 @@ function getLazPerf(baseUrl: string): Promise<LazPerf> {
   return lazPerfPromise!;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  throwIfAborted(signal);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 // File globale pour tous les Range requests vers data.geopf.fr afin d'éviter les 429
@@ -26,22 +49,26 @@ const MIN_GAP_MS = 90;
 
 function createRateLimitedGetter(
   url: string,
-  onProgress?: (status: string) => void
+  onProgress?: (status: string) => void,
+  signal?: AbortSignal
 ): Getter {
   const fetchRange = async (begin: number, end: number): Promise<Uint8Array> => {
+    throwIfAborted(signal);
     const expectedLength = end - begin;
     if (expectedLength <= 0) return new Uint8Array(0);
 
     const maxRetries = 4;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      throwIfAborted(signal);
       const waitGap = MIN_GAP_MS - (performance.now() - lastRequestAt);
       if (waitGap > 0) {
-        await sleep(waitGap);
+        await sleep(waitGap, signal);
       }
       lastRequestAt = performance.now();
 
       const res = await fetch(url, {
         headers: { Range: `bytes=${begin}-${end - 1}` },
+        signal,
       });
 
       if (res.status === 429 || res.status === 503) {
@@ -56,7 +83,7 @@ function createRateLimitedGetter(
             ? retryAfter * 1000
             : 800 * Math.pow(2, attempt);
         onProgress?.(`Limite IGN (429), pause ${(delayMs / 1000).toFixed(1)}s…`);
-        await sleep(delayMs);
+        await sleep(delayMs, signal);
         continue;
       }
 
@@ -126,9 +153,9 @@ function nodeIntersects2DBox(
 
 /**
  * Stream un voisinage depuis un fichier .copc.laz distant via HTTP Range Requests
- * + décompression laz-perf WASM, et retourne une BufferGeometry recentrée autour de (targetX, targetY).
+ * + décompression laz-perf WASM, et retourne les TypedArrays bruts (compatibles Web Worker Transferable).
  */
-export async function loadCopcNeighborhood(
+export async function loadCopcNeighborhoodRaw(
   copcUrls: string | string[],
   targetX: number,
   targetY: number,
@@ -137,9 +164,13 @@ export async function loadCopcNeighborhood(
     radiusM?: number;
     maxPoints?: number;
     referenceMinZ?: number;
+    signal?: AbortSignal;
     onProgress?: (status: string) => void;
   }
-): Promise<LidarCloudData> {
+): Promise<CopcRawData> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
+
   const urls = Array.isArray(copcUrls) ? copcUrls : [copcUrls];
   const radiusM = options?.radiusM ?? 100;
   const maxPoints = options?.maxPoints ?? 100_000;
@@ -151,6 +182,7 @@ export async function loadCopcNeighborhood(
   const maxY = targetY + radiusM;
 
   const lazPerf = await getLazPerf(baseUrl);
+  throwIfAborted(signal);
 
   const rawX: number[] = [];
   const rawY: number[] = [];
@@ -160,7 +192,8 @@ export async function loadCopcNeighborhood(
   const maxPointsPerUrl = Math.ceil(maxPoints / Math.max(1, urls.length));
 
   for (const copcUrl of urls) {
-    const getter = createRateLimitedGetter(copcUrl, onProgress);
+    throwIfAborted(signal);
+    const getter = createRateLimitedGetter(copcUrl, onProgress, signal);
 
     let cached = copcIndexCache.get(copcUrl);
     if (!cached) {
@@ -177,6 +210,7 @@ export async function loadCopcNeighborhood(
     ];
 
     while (pendingPages.length > 0 && collectedNodes.length < 300) {
+      throwIfAborted(signal);
       const current = pendingPages.shift()!;
       let subtree = pages.get(current.key);
       if (!subtree) {
@@ -227,6 +261,7 @@ export async function loadCopcNeighborhood(
     let urlCollectedPoints = 0;
 
     for (let i = 0; i < collectedNodes.length; i++) {
+      throwIfAborted(signal);
       if (urlCollectedPoints >= maxPointsPerUrl || rawX.length >= maxPoints) break;
       onProgress?.(`Streaming COPC (${i + 1}/${collectedNodes.length} blocs)…`);
 
@@ -237,6 +272,9 @@ export async function loadCopcNeighborhood(
           include: ['X', 'Y', 'Z', 'Classification'],
         });
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
         lazPerfPromise = null;
         throw err;
       }
@@ -293,17 +331,9 @@ export async function loadCopcNeighborhood(
     if (ly > maxYLocal) maxYLocal = ly;
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute(
-    'aClassification',
-    new THREE.BufferAttribute(classifications, 1, false)
-  );
-  geometry.computeBoundingSphere();
-  geometry.computeBoundingBox();
-
   return {
-    geometry,
+    positions,
+    classifications,
     metadata: {
       pointCount,
       minY: minYLocal,
@@ -313,4 +343,37 @@ export async function loadCopcNeighborhood(
       originZ: refZ,
     },
   };
+}
+
+export async function loadCopcNeighborhood(
+  copcUrls: string | string[],
+  targetX: number,
+  targetY: number,
+  baseUrl: string,
+  options?: {
+    radiusM?: number;
+    maxPoints?: number;
+    referenceMinZ?: number;
+    signal?: AbortSignal;
+    onProgress?: (status: string) => void;
+  }
+): Promise<LidarCloudData> {
+  const { positions, classifications, metadata } = await loadCopcNeighborhoodRaw(
+    copcUrls,
+    targetX,
+    targetY,
+    baseUrl,
+    options
+  );
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute(
+    'aClassification',
+    new THREE.BufferAttribute(classifications, 1, false)
+  );
+  geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+
+  return { geometry, metadata };
 }
