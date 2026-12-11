@@ -1,12 +1,14 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { requestAiReport, type AiReportPayload } from './aiClient';
 import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
 import { createMinimap, type MinimapController, type TileFootprint } from './minimap';
 import { createPointPicker, type PointPicker } from './picker';
+import { showReportModal } from './reportModal';
 import { createSavedViewsStore, type SavedViewEntry } from './savedViews';
 import {
   computeRoofNormals,
@@ -41,6 +43,11 @@ async function init(): Promise<void> {
   const shareBtn = document.getElementById('share-btn') as HTMLButtonElement | null;
   const saveViewBtn = document.getElementById('save-view-btn') as HTMLButtonElement | null;
   const captureBtn = document.getElementById('capture-btn') as HTMLButtonElement | null;
+  const aiReportBtn = document.getElementById('ai-report-btn') as HTMLButtonElement | null;
+  const aiModalEl = document.getElementById('ai-modal') as HTMLElement | null;
+  const aiModalClose = document.getElementById('ai-modal-close') as HTMLButtonElement | null;
+  const aiModalCopy = document.getElementById('ai-modal-copy') as HTMLButtonElement | null;
+  const aiModalPrint = document.getElementById('ai-modal-print') as HTMLButtonElement | null;
   const savedViewsEl = document.getElementById('saved-views') as HTMLDivElement | null;
   if (
     !container ||
@@ -57,6 +64,11 @@ async function init(): Promise<void> {
     !shareBtn ||
     !saveViewBtn ||
     !captureBtn ||
+    !aiReportBtn ||
+    !aiModalEl ||
+    !aiModalClose ||
+    !aiModalCopy ||
+    !aiModalPrint ||
     !savedViewsEl
   ) {
     return;
@@ -143,6 +155,12 @@ async function init(): Promise<void> {
   let currentColorMode: ColorModeName = initialUrlState.colorMode;
   let currentPeakKw = 0;
   let currentMwhYear = 0;
+  let currentFavorableM2 = 0;
+  let currentFavorablePct = 0;
+  let currentCanopyPct = 0;
+  let currentBuildingPct = 0;
+  let currentMaxBuildH = 0;
+  let currentSunElevDeg = 0;
   let currentLatitudeDeg = 48.85;
   let sceneOriginX = 652000;
   let sceneOriginY = 6862000;
@@ -177,6 +195,9 @@ async function init(): Promise<void> {
       vegPct: number,
       maxBuildH: number
     ) => {
+      currentCanopyPct = canopyPct;
+      currentBuildingPct = buildingPct;
+      currentMaxBuildH = maxBuildH;
       metricsEl.innerHTML = `
         <div class="metric-card">
           <span class="label">Indice Canopée</span>
@@ -226,6 +247,9 @@ async function init(): Promise<void> {
       const mwhYear = solar.annualYieldKwhYear / 1000;
       currentPeakKw = solar.estimatedPeakKw;
       currentMwhYear = mwhYear;
+      currentFavorableM2 = solar.favorableRoofAreaM2;
+      currentFavorablePct = solar.favorableRatioPct;
+      currentSunElevDeg = solar.sunElevationDeg;
       solarMetricsEl.innerHTML = `
         <div class="metric-card">
           <span class="label">Toiture Favorable</span>
@@ -610,6 +634,85 @@ async function init(): Promise<void> {
       window.setTimeout(() => {
         captureBtn.textContent = 'Capture PNG';
       }, 1500);
+    });
+
+    const captureResizedSnapshot = (): string => {
+      renderer.render(scene, camera);
+      const srcCanvas = renderer.domElement;
+      const maxW = 768;
+      const scale = Math.min(1, maxW / Math.max(1, srcCanvas.width));
+      const tmp = document.createElement('canvas');
+      tmp.width = Math.round(srcCanvas.width * scale);
+      tmp.height = Math.round(srcCanvas.height * scale);
+      const ctx2d = tmp.getContext('2d');
+      ctx2d?.drawImage(srcCanvas, 0, 0, tmp.width, tmp.height);
+      return tmp.toDataURL('image/jpeg', 0.82);
+    };
+
+    aiReportBtn.addEventListener('click', async () => {
+      const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+      const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+      const x = sceneOriginX + controls.target.x + offsetX;
+      const y = sceneOriginY - (controls.target.z + offsetZ);
+      const label =
+        addressInput.value.trim() || `Zone L93 (${Math.round(x)}, ${Math.round(y)})`;
+
+      const screenshot = captureResizedSnapshot();
+      const payload: AiReportPayload = {
+        label,
+        latDeg: Number(currentLatitudeDeg.toFixed(2)),
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        favorableRoofM2: Math.round(currentFavorableM2),
+        favorableRatioPct: Math.round(currentFavorablePct),
+        peakKw: Math.round(currentPeakKw),
+        annualMwh: Math.round(currentMwhYear),
+        canopyPct: Number(currentCanopyPct.toFixed(1)),
+        buildingPct: Number(currentBuildingPct.toFixed(1)),
+        maxBuildingHeightM: Number(currentMaxBuildH.toFixed(1)),
+        sunHour: currentHour,
+        sunMonth: currentMonth,
+        sunElevationDeg: Math.round(currentSunElevDeg),
+        imageBase64: screenshot,
+      };
+
+      aiReportBtn.disabled = true;
+      aiReportBtn.textContent = 'Analyse IA…';
+      try {
+        const res = await requestAiReport(payload);
+        showReportModal(aiModalEl, payload, res.report, res.model, screenshot);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showReportModal(
+          aiModalEl,
+          payload,
+          `## Indisponible\n\n${msg}`,
+          '—',
+          screenshot
+        );
+      } finally {
+        aiReportBtn.disabled = false;
+        aiReportBtn.textContent = 'Rapport IA';
+      }
+    });
+
+    aiModalClose.addEventListener('click', () => {
+      aiModalEl.hidden = true;
+    });
+    aiModalEl.addEventListener('click', (e) => {
+      if (e.target === aiModalEl) aiModalEl.hidden = true;
+    });
+    aiModalCopy.addEventListener('click', async () => {
+      const text = aiModalCopy.dataset.reportText ?? '';
+      if (!text) return;
+      await navigator.clipboard?.writeText(text).catch(() => undefined);
+      aiModalCopy.textContent = 'Copié !';
+      window.setTimeout(() => {
+        aiModalCopy.textContent = 'Copier le rapport';
+      }, 1500);
+    });
+    aiModalPrint.addEventListener('click', () => {
+      window.print();
     });
 
     // Navigation par adresse (Géocodage IGN + WFS + streaming COPC continu par tuiles 200m)

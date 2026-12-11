@@ -26,6 +26,7 @@
         <button type="button" id="share-btn" class="hud-btn">Partager le lien</button>
         <button type="button" id="save-view-btn" class="hud-btn">Sauvegarder</button>
         <button type="button" id="capture-btn" class="hud-btn">Capture PNG</button>
+        <button type="button" id="ai-report-btn" class="hud-btn hud-btn-ai">Rapport IA</button>
       </div>
       <div id="saved-views" class="saved-views" hidden></div>
       <p id="stats">Chargement du nuage de points…</p>
@@ -45,6 +46,23 @@
       <div id="hud-footer">
         <span id="sun-info">Soleil : —</span>
         <span>Nord : -Z · Clic = Inspecter</span>
+      </div>
+    </div>
+    <div id="ai-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 id="ai-modal-title">Pré-étude Solaire IA</h2>
+            <p id="ai-modal-meta" class="modal-meta"></p>
+          </div>
+          <button type="button" id="ai-modal-close" class="modal-close" aria-label="Fermer">×</button>
+        </div>
+        <img id="ai-modal-img" class="modal-preview" alt="Capture 3D de la zone" hidden />
+        <div id="ai-modal-body" class="modal-body"></div>
+        <div class="modal-actions">
+          <button type="button" id="ai-modal-copy" class="hud-btn">Copier le rapport</button>
+          <button type="button" id="ai-modal-print" class="hud-btn hud-btn-ai">Imprimer / PDF</button>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

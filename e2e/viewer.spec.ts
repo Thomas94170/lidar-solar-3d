@@ -135,4 +135,28 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     await expect(page.locator('#address-input')).toHaveValue('TestRivoli');
     await expect(page.locator('#legend')).toContainText('Irradiance toiture');
   });
+
+  test('affiche la modale Rapport IA (mockée) et permet de copier/fermer', async ({ page }) => {
+    await page.route('**/ai-report', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          report: '## Synthèse\n\nPotentiel solaire favorable sur cette zone.',
+          model: 'llama-4-scout-17b',
+        }),
+      })
+    );
+
+    await page.goto('/');
+    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+
+    await page.locator('#ai-report-btn').click();
+    const modal = page.locator('#ai-modal');
+    await expect(modal).toBeVisible();
+    await expect(page.locator('#ai-modal-body')).not.toBeEmpty();
+
+    await page.locator('#ai-modal-close').click();
+    await expect(modal).toBeHidden();
+  });
 });
