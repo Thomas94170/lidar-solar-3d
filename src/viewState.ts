@@ -56,18 +56,20 @@ export function parseViewStateFromSearch(search: string): ParsedViewState {
     Number.isFinite(parsedY) &&
     isValidLambert93(parsedX, parsedY);
 
-  const rawHour = Number(params.get('hour'));
-  const hour = Number.isFinite(rawHour) && params.has('hour') ? clamp(rawHour, 6, 21) : 13;
+  const rawHourStr = params.get('hour');
+  const rawHour = rawHourStr !== null && rawHourStr.trim() !== '' ? Number(rawHourStr) : NaN;
+  const hour = Number.isFinite(rawHour) ? clamp(rawHour, 6, 21) : 13;
 
-  const rawMonth = Number(params.get('month'));
-  const month =
-    Number.isFinite(rawMonth) && params.has('month')
-      ? Math.round(clamp(rawMonth, 1, 12))
-      : 6;
+  const rawMonthStr = params.get('month');
+  const rawMonth = rawMonthStr !== null && rawMonthStr.trim() !== '' ? Number(rawMonthStr) : NaN;
+  const month = Number.isFinite(rawMonth) ? Math.round(clamp(rawMonth, 1, 12)) : 6;
 
   const modeKey = params.get('mode') ?? '';
   const colorMode: ColorModeName = PARAM_TO_MODE[modeKey] ?? 'Classification IGN';
-  const label = (params.get('label') ?? '').trim();
+  const label = (params.get('label') ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 120);
 
   return {
     x: validCoords ? parsedX : null,
