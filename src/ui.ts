@@ -7,6 +7,7 @@ export type CameraPreset = 'overview' | 'top' | 'street';
 export interface ViewerControls {
   colorMode: ColorModeName;
   pointSize: number;
+  minHeight: number;
   maxHeight: number;
   sunHour: number;
   sunMonth: number;
@@ -48,6 +49,7 @@ export function createUI(options: UIOptions): GUI {
   const state: ViewerControls = {
     colorMode: initialColorMode,
     pointSize: 2.4,
+    minHeight: Math.floor(minY),
     maxHeight: Math.ceil(maxY),
     sunHour: initialHour,
     sunMonth: initialMonth,
@@ -87,6 +89,13 @@ export function createUI(options: UIOptions): GUI {
     .name('Taille points')
     .onChange((val: number) => {
       material.uniforms.uPointSize.value = val;
+    });
+
+  renderFolder
+    .add(state, 'minHeight', Math.floor(minY), Math.ceil(maxY) + 1, 0.5)
+    .name('Altitude min (m)')
+    .onChange((val: number) => {
+      material.uniforms.uMinHeightFilter.value = val;
     });
 
   renderFolder

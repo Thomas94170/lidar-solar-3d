@@ -159,4 +159,21 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     await page.locator('#ai-modal-close').click();
     await expect(modal).toBeHidden();
   });
+
+  test('soumet une commande IA en langage naturel sans erreur console', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+
+    await page.goto('/');
+    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+
+    await page.locator('#ai-cmd-input').fill('Bâtiments > 15m en mode solaire');
+    await page.locator('#ai-cmd-submit').click();
+    await expect(page.locator('#stats')).toContainText('Commande IA', { timeout: 5_000 });
+
+    expect(errors).toEqual([]);
+  });
 });

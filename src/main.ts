@@ -1,7 +1,8 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { requestAiReport, type AiReportPayload } from './aiClient';
+import { requestAiCommand, requestAiReport, type AiReportPayload, type AiSceneCommand } from './aiClient';
+import { sanitizeAiCommand } from './aiCommandParser';
 import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
@@ -44,6 +45,9 @@ async function init(): Promise<void> {
   const saveViewBtn = document.getElementById('save-view-btn') as HTMLButtonElement | null;
   const captureBtn = document.getElementById('capture-btn') as HTMLButtonElement | null;
   const aiReportBtn = document.getElementById('ai-report-btn') as HTMLButtonElement | null;
+  const aiCmdForm = document.getElementById('ai-cmd-form') as HTMLFormElement | null;
+  const aiCmdInput = document.getElementById('ai-cmd-input') as HTMLInputElement | null;
+  const aiCmdSubmit = document.getElementById('ai-cmd-submit') as HTMLButtonElement | null;
   const aiModalEl = document.getElementById('ai-modal') as HTMLElement | null;
   const aiModalClose = document.getElementById('ai-modal-close') as HTMLButtonElement | null;
   const aiModalCopy = document.getElementById('ai-modal-copy') as HTMLButtonElement | null;
@@ -65,6 +69,9 @@ async function init(): Promise<void> {
     !saveViewBtn ||
     !captureBtn ||
     !aiReportBtn ||
+    !aiCmdForm ||
+    !aiCmdInput ||
+    !aiCmdSubmit ||
     !aiModalEl ||
     !aiModalClose ||
     !aiModalCopy ||
@@ -182,6 +189,7 @@ async function init(): Promise<void> {
         uPixelRatio: { value: pixelRatio },
         uMinY: { value: minY },
         uMaxY: { value: maxY },
+        uMinHeightFilter: { value: Math.floor(minY) },
         uMaxHeightFilter: { value: 35 },
         uColorMode: { value: colorModeToUniform(currentColorMode) },
         uClassVisibility: { value: [1, 1, 1, 1, 1, 1, 1] },
@@ -713,6 +721,79 @@ async function init(): Promise<void> {
     });
     aiModalPrint.addEventListener('click', () => {
       window.print();
+    });
+
+    const applyAiSceneCommand = async (rawCmd: AiSceneCommand) => {
+      const cmd = sanitizeAiCommand(rawCmd, { minY, maxY });
+      const ctrls = gui.controllersRecursive();
+
+      if (cmd.colorMode) {
+        currentColorMode = cmd.colorMode;
+        pointMaterial!.uniforms.uColorMode.value = colorModeToUniform(cmd.colorMode);
+        updateLegend(cmd.colorMode);
+        ctrls.find((c) => c.property === 'colorMode')?.setValue(cmd.colorMode);
+      }
+      if (cmd.sunHour !== undefined) {
+        currentHour = cmd.sunHour;
+        ctrls.find((c) => c.property === 'sunHour')?.setValue(cmd.sunHour);
+      }
+      if (cmd.sunMonth !== undefined) {
+        currentMonth = cmd.sunMonth;
+        ctrls.find((c) => c.property === 'sunMonth')?.setValue(cmd.sunMonth);
+      }
+      if (cmd.sunHour !== undefined || cmd.sunMonth !== undefined) {
+        updateSolar(currentHour, currentMonth);
+      }
+      if (cmd.minHeight !== undefined) {
+        pointMaterial!.uniforms.uMinHeightFilter.value = cmd.minHeight;
+        ctrls.find((c) => c.property === 'minHeight')?.setValue(cmd.minHeight);
+      }
+      if (cmd.maxHeight !== undefined) {
+        pointMaterial!.uniforms.uMaxHeightFilter.value = cmd.maxHeight;
+        ctrls.find((c) => c.property === 'maxHeight')?.setValue(cmd.maxHeight);
+      }
+      if (cmd.visibleClasses) {
+        const map: Record<string, string> = {
+          ground: 'showGround',
+          lowVeg: 'showLowVeg',
+          medVeg: 'showMedVeg',
+          highVeg: 'showHighVeg',
+          buildings: 'showBuildings',
+          water: 'showWater',
+          other: 'showOther',
+        };
+        for (const [k, val] of Object.entries(cmd.visibleClasses)) {
+          if (typeof val !== 'boolean') continue;
+          const prop = map[k];
+          if (prop) ctrls.find((c) => c.property === prop)?.setValue(val);
+        }
+      }
+      if (cmd.searchAddress) {
+        const candidates = await searchFrenchAddress(cmd.searchAddress);
+        if (candidates.length > 0) {
+          await loadAddressScene(candidates[0]);
+        }
+      }
+    };
+
+    aiCmdForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const prompt = aiCmdInput.value.trim();
+      if (!prompt) return;
+
+      aiCmdSubmit.disabled = true;
+      aiCmdSubmit.textContent = '…';
+      try {
+        const cmd = await requestAiCommand(prompt);
+        await applyAiSceneCommand(cmd);
+        statsEl.textContent = `Commande IA appliquée : "${prompt}"`;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        statsEl.textContent = `Commande IA : ${msg}`;
+      } finally {
+        aiCmdSubmit.disabled = false;
+        aiCmdSubmit.textContent = 'IA';
+      }
     });
 
     // Navigation par adresse (Géocodage IGN + WFS + streaming COPC continu par tuiles 200m)
