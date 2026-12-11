@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Copc, type Getter, type Hierarchy } from 'copc';
 import { createLazPerf, type LazPerf } from 'laz-perf';
+import { buildCopcUrl } from './config';
 import type { LidarCloudData, LidarMetadata } from './lidarLoader';
 
 export interface CopcRawData {
@@ -66,7 +67,7 @@ function createRateLimitedGetter(
       }
       lastRequestAt = performance.now();
 
-      const res = await fetch(url, {
+      const res = await fetch(buildCopcUrl(url), {
         headers: { Range: `bytes=${begin}-${end - 1}` },
         signal,
       });

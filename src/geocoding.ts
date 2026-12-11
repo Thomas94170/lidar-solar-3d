@@ -1,3 +1,5 @@
+import { buildGeocodingUrl, buildWfsUrl } from './config';
+
 export interface AddressCandidate {
   label: string;
   city: string;
@@ -29,7 +31,7 @@ export async function searchFrenchAddress(
   const cleaned = query.replace(/[^\p{L}\p{N}\s,'-]/gu, ' ').trim();
   if (cleaned.length < 3) return [];
 
-  const url = `https://data.geopf.fr/geocodage/search?q=${encodeURIComponent(cleaned)}&limit=5`;
+  const url = buildGeocodingUrl(cleaned);
   const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Erreur géocodage IGN (HTTP ${res.status})`);
@@ -78,12 +80,7 @@ export async function findIgnCopcTile(
 
   const pad = 5;
   const bbox = `${lambertX - pad},${lambertY - pad},${lambertX + pad},${lambertY + pad},EPSG:2154`;
-  const url =
-    'https://data.geopf.fr/wfs/ows' +
-    '?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature' +
-    '&TYPENAMES=IGNF_LIDAR-HD_METADONNEE:metadata' +
-    '&OUTPUTFORMAT=application/json&COUNT=1' +
-    `&BBOX=${bbox}`;
+  const url = buildWfsUrl(bbox, 1);
 
   const res = await fetch(url, { signal });
   if (!res.ok) {
@@ -140,12 +137,7 @@ export async function findIgnCopcTilesInBBox(
   }
 
   const bbox = `${minX},${minY},${maxX},${maxY},EPSG:2154`;
-  const url =
-    'https://data.geopf.fr/wfs/ows' +
-    '?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature' +
-    '&TYPENAMES=IGNF_LIDAR-HD_METADONNEE:metadata' +
-    '&OUTPUTFORMAT=application/json&COUNT=4' +
-    `&BBOX=${bbox}`;
+  const url = buildWfsUrl(bbox, 4);
 
   const res = await fetch(url, { signal });
   if (!res.ok) {

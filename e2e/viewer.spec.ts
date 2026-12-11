@@ -1,0 +1,96 @@
+import { expect, test } from '@playwright/test';
+
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+test.describe('LiDAR Solar 3D — E2E WebGL', () => {
+  test.beforeEach(async ({ page }) => {
+    // Évite les erreurs réseau externes sur les tuiles OSM en CI/headless
+    await page.route('https://tile.openstreetmap.org/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: Buffer.from(TINY_PNG_BASE64, 'base64'),
+      })
+    );
+  });
+
+  test('charge la scène 3D, la mini-carte 2D, les métriques solaires et les contrôles sans erreur', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+
+    page.on('pageerror', (err) => {
+      errors.push(`pageerror: ${err.message}`);
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        errors.push(`console.error: ${msg.text()}`);
+      }
+    });
+
+    await page.goto('/');
+
+    // Le HUD doit afficher les statistiques et le productible annuel
+    const stats = page.locator('#stats');
+    await expect(stats).toContainText('pts', { timeout: 15_000 });
+    await expect(stats).toContainText('ha');
+    await expect(page.locator('#solar-metrics')).toContainText('MWh/an');
+
+    // Le canvas WebGL et la mini-carte 2D doivent être rendus
+    const canvas = page.locator('#app canvas');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThan(100);
+    expect(box!.height).toBeGreaterThan(100);
+
+    const minimapCanvas = page.locator('#minimap canvas');
+    await expect(minimapCanvas).toBeVisible();
+
+    // Bascule vers le mode Potentiel Solaire et vérifie la légende dynamique
+    await expect(page.getByText('Contrôles LiDAR')).toBeVisible();
+    const colorSelect = page.locator('.lil-gui select').first();
+    await colorSelect.selectOption('Potentiel Solaire');
+    await expect(page.locator('#legend')).toContainText('Irradiance toiture');
+
+    const buildingsToggle = page.getByLabel('Bâtiments (6)');
+    await expect(buildingsToggle).toBeChecked();
+    await buildingsToggle.uncheck();
+    await expect(buildingsToggle).not.toBeChecked();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('affiche les suggestions de recherche d’adresse via géocodage mocké', async ({ page }) => {
+    await page.route('https://data.geopf.fr/geocodage/search**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          type: 'FeatureCollection',
+          features: [
+            {
+              properties: {
+                label: '10 Rue de Rivoli 75004 Paris',
+                city: 'Paris',
+                postcode: '75004',
+                x: 653070.41,
+                y: 6861908.04,
+              },
+            },
+          ],
+        }),
+      })
+    );
+
+    await page.goto('/');
+    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+
+    const input = page.locator('#address-input');
+    await input.fill('10 rue de Rivoli');
+
+    const suggestion = page.locator('#address-suggestions li').first();
+    await expect(suggestion).toContainText('10 Rue de Rivoli 75004 Paris', { timeout: 5_000 });
+  });
+});
