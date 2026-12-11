@@ -21,17 +21,41 @@ const CELL_SIZE_M = 2.0;
 export function computeUrbanMetrics(geometry: THREE.BufferGeometry): UrbanMetrics {
   const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const clsAttr = geometry.getAttribute('aClassification') as THREE.BufferAttribute;
+  return computeUrbanMetricsFromArrays(
+    posAttr.array as Float32Array,
+    clsAttr.array as Uint8Array,
+    posAttr.count
+  );
+}
 
-  const positions = posAttr.array as Float32Array;
-  const classifications = clsAttr.array as Uint8Array;
-  const totalPoints = posAttr.count;
+/**
+ * Version pure sur TypedArrays (utilisable dans un Web Worker sans BufferGeometry).
+ */
+export function computeUrbanMetricsFromArrays(
+  positions: Float32Array,
+  classifications: Uint8Array,
+  totalPoints: number
+): UrbanMetrics {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
 
-  geometry.computeBoundingBox();
-  const bbox = geometry.boundingBox!;
-  const minX = bbox.min.x;
-  const minZ = bbox.min.z;
-  const cols = Math.max(1, Math.ceil((bbox.max.x - minX) / CELL_SIZE_M) + 1);
-  const rows = Math.max(1, Math.ceil((bbox.max.z - minZ) / CELL_SIZE_M) + 1);
+  for (let i = 0; i < totalPoints; i++) {
+    const x = positions[i * 3];
+    const z = positions[i * 3 + 2];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+
+  if (totalPoints === 0) {
+    minX = maxX = minZ = maxZ = 0;
+  }
+
+  const cols = Math.max(1, Math.ceil((maxX - minX) / CELL_SIZE_M) + 1);
+  const rows = Math.max(1, Math.ceil((maxZ - minZ) / CELL_SIZE_M) + 1);
 
   // Bitmask par cellule : 1=sol(2), 2=veg basse/moy(3,4), 4=canopée(5), 8=bâti(6), 16=eau(9)
   const cellFlags = new Uint8Array(cols * rows);

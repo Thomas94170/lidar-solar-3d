@@ -68,17 +68,43 @@ export function computeRoofNormals(geometry: THREE.BufferGeometry): RoofAnalysis
   const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const clsAttr = geometry.getAttribute('aClassification') as THREE.BufferAttribute;
 
-  const positions = posAttr.array as Float32Array;
-  const classifications = clsAttr.array as Uint8Array;
-  const count = posAttr.count;
+  const { roofData, pointNormals } = computeRoofNormalsFromArrays(
+    posAttr.array as Float32Array,
+    clsAttr.array as Uint8Array,
+    posAttr.count
+  );
+  geometry.setAttribute('aNormal', new THREE.BufferAttribute(pointNormals, 3));
+  return roofData;
+}
 
-  geometry.computeBoundingBox();
-  const bbox = geometry.boundingBox!;
-  const minX = bbox.min.x;
-  const minZ = bbox.min.z;
+/**
+ * Version pure sur TypedArrays (exécutable dans un Web Worker sans BufferGeometry).
+ */
+export function computeRoofNormalsFromArrays(
+  positions: Float32Array,
+  classifications: Uint8Array,
+  count: number
+): { roofData: RoofAnalysisData; pointNormals: Float32Array } {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
 
-  const cols = Math.max(1, Math.ceil((bbox.max.x - minX) / ROOF_CELL_SIZE_M) + 1);
-  const rows = Math.max(1, Math.ceil((bbox.max.z - minZ) / ROOF_CELL_SIZE_M) + 1);
+  for (let i = 0; i < count; i++) {
+    const x = positions[i * 3];
+    const z = positions[i * 3 + 2];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+
+  if (count === 0) {
+    minX = maxX = minZ = maxZ = 0;
+  }
+
+  const cols = Math.max(1, Math.ceil((maxX - minX) / ROOF_CELL_SIZE_M) + 1);
+  const rows = Math.max(1, Math.ceil((maxZ - minZ) / ROOF_CELL_SIZE_M) + 1);
 
   const maxYGrid = new Float32Array(cols * rows).fill(-Infinity);
 
@@ -177,8 +203,6 @@ export function computeRoofNormals(geometry: THREE.BufferGeometry): RoofAnalysis
     }
   }
 
-  geometry.setAttribute('aNormal', new THREE.BufferAttribute(pointNormals, 3));
-
   const cellNormals = new Float32Array(roofCellCount * 3);
   let cursor = 0;
   for (let idx = 0; idx < validRoofCell.length; idx++) {
@@ -190,9 +214,12 @@ export function computeRoofNormals(geometry: THREE.BufferGeometry): RoofAnalysis
   }
 
   return {
-    cellNormals,
-    roofCellCount,
-    cellAreaM2: ROOF_CELL_SIZE_M * ROOF_CELL_SIZE_M,
+    roofData: {
+      cellNormals,
+      roofCellCount,
+      cellAreaM2: ROOF_CELL_SIZE_M * ROOF_CELL_SIZE_M,
+    },
+    pointNormals,
   };
 }
 

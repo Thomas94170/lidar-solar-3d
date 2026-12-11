@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { loadCopcNeighborhood } from './copcLoader';
+import { processCopcTileInWorker } from './copcWorkerClient';
 import { findIgnCopcTilesInBBox } from './geocoding';
 import type { LidarMetadata } from './lidarLoader';
-import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
-import { computeRoofNormals, type RoofAnalysisData } from './solar';
+import type { UrbanMetrics } from './metrics';
+import type { RoofAnalysisData } from './solar';
 import type { AggregatedUrbanStats } from './tileManager';
 
 interface LoadedCopcTile {
@@ -41,6 +41,7 @@ export class CopcTileManager {
   private readonly pendingKeys = new Set<string>();
   private readonly failedKeys = new Set<string>();
   private readonly queue: Array<{ ix: number; iz: number }> = [];
+  private readonly abortController = new AbortController();
   private isProcessingQueue = false;
   private disposed = false;
 
@@ -158,15 +159,17 @@ export class CopcTileManager {
             targetLambertX - half,
             targetLambertY - half,
             targetLambertX + half,
-            targetLambertY + half
+            targetLambertY + half,
+            this.abortController.signal
           );
+          if (this.disposed) return;
           if (tilesInfo.length === 0) {
             this.failedKeys.add(key);
             continue;
           }
 
           const tileLabel = tilesInfo.map((t) => t.tileCode).join('+');
-          const cloud = await loadCopcNeighborhood(
+          const processed = await processCopcTileInWorker(
             tilesInfo.map((t) => t.copcUrl),
             targetLambertX,
             targetLambertY,
@@ -175,32 +178,30 @@ export class CopcTileManager {
               radiusM: half,
               maxPoints: 90_000,
               referenceMinZ: this.referenceMinZ,
+              signal: this.abortController.signal,
               onProgress: (msg) => this.onTilesChanged(`${tileLabel} · ${msg}`),
             }
           );
 
           if (this.disposed) {
-            cloud.geometry.dispose();
+            processed.geometry.dispose();
             return;
           }
 
           if (this.referenceMinZ === undefined) {
-            this.referenceMinZ = cloud.metadata.originZ;
+            this.referenceMinZ = processed.metadata.originZ;
           }
 
-          if (cloud.metadata.minY < this.minY) this.minY = cloud.metadata.minY;
-          if (cloud.metadata.maxY > this.maxY) this.maxY = cloud.metadata.maxY;
+          if (processed.metadata.minY < this.minY) this.minY = processed.metadata.minY;
+          if (processed.metadata.maxY > this.maxY) this.maxY = processed.metadata.maxY;
 
-          const metrics = computeUrbanMetrics(cloud.geometry);
-          const roofData = computeRoofNormals(cloud.geometry);
-
-          const mesh = new THREE.Points(cloud.geometry, this.material);
+          const mesh = new THREE.Points(processed.geometry, this.material);
           mesh.position.set(
             centerX - this.floatingOffset.x,
             0,
             centerZ - this.floatingOffset.z
           );
-          mesh.userData.tileMetadata = cloud.metadata;
+          mesh.userData.tileMetadata = processed.metadata;
 
           this.group.add(mesh);
           this.loadedTiles.set(key, {
@@ -209,12 +210,15 @@ export class CopcTileManager {
             centerX,
             centerZ,
             mesh,
-            metrics,
-            roofData,
-            metadata: cloud.metadata,
+            metrics: processed.metrics,
+            roofData: processed.roofData,
+            metadata: processed.metadata,
           });
           this.onTilesChanged();
         } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
           console.error(`Erreur tuile COPC ${key}:`, err);
           this.failedKeys.add(key);
         } finally {
@@ -271,6 +275,7 @@ export class CopcTileManager {
 
   dispose(): void {
     this.disposed = true;
+    this.abortController.abort();
     this.queue.length = 0;
     for (const tile of this.loadedTiles.values()) {
       this.group.remove(tile.mesh);

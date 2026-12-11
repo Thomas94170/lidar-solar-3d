@@ -22,12 +22,15 @@ const wfsBboxCache = new Map<string, IgnCopcTileInfo[]>();
  * Recherche une adresse en France via le service de géocodage Géoplateforme IGN
  * (data.geopf.fr/geocodage) et retourne ses coordonnées Lambert-93.
  */
-export async function searchFrenchAddress(query: string): Promise<AddressCandidate[]> {
+export async function searchFrenchAddress(
+  query: string,
+  signal?: AbortSignal
+): Promise<AddressCandidate[]> {
   const cleaned = query.replace(/[^\p{L}\p{N}\s,'-]/gu, ' ').trim();
   if (cleaned.length < 3) return [];
 
   const url = `https://data.geopf.fr/geocodage/search?q=${encodeURIComponent(cleaned)}&limit=5`;
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Erreur géocodage IGN (HTTP ${res.status})`);
   }
@@ -65,7 +68,8 @@ export async function searchFrenchAddress(query: string): Promise<AddressCandida
  */
 export async function findIgnCopcTile(
   lambertX: number,
-  lambertY: number
+  lambertY: number,
+  signal?: AbortSignal
 ): Promise<IgnCopcTileInfo | null> {
   const kmKey = `${Math.floor(lambertX / 1000)}_${Math.floor(lambertY / 1000)}`;
   if (wfsTileCache.has(kmKey)) {
@@ -81,7 +85,7 @@ export async function findIgnCopcTile(
     '&OUTPUTFORMAT=application/json&COUNT=1' +
     `&BBOX=${bbox}`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Erreur WFS IGN (HTTP ${res.status})`);
   }
@@ -121,7 +125,8 @@ export async function findIgnCopcTilesInBBox(
   minX: number,
   minY: number,
   maxX: number,
-  maxY: number
+  maxY: number,
+  signal?: AbortSignal
 ): Promise<IgnCopcTileInfo[]> {
   // Clé de cache basée sur les cellules 1 km touchées
   const kx0 = Math.floor(minX / 1000);
@@ -142,7 +147,7 @@ export async function findIgnCopcTilesInBBox(
     '&OUTPUTFORMAT=application/json&COUNT=4' +
     `&BBOX=${bbox}`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Erreur WFS IGN (HTTP ${res.status})`);
   }
