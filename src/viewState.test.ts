@@ -50,4 +50,11 @@ describe('viewState URL deep-link', () => {
     expect(roundTrip.colorMode).toBe('Altitude');
     expect(roundTrip.label).toBe('Huningue');
   });
+
+  it('keeps default hour/month when query param is empty and strips control chars from label', () => {
+    const parsed = parseViewStateFromSearch('?hour=&month=&label=Paris%00%0A');
+    expect(parsed.hour).toBe(13);
+    expect(parsed.month).toBe(6);
+    expect(parsed.label).toBe('Paris');
+  });
 });

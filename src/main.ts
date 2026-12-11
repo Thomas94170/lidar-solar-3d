@@ -543,21 +543,36 @@ async function init(): Promise<void> {
       const items = savedViewsStore.list();
       if (items.length === 0) {
         savedViewsEl.hidden = true;
-        savedViewsEl.innerHTML = '';
+        savedViewsEl.replaceChildren();
         return;
       }
       savedViewsEl.hidden = false;
-      savedViewsEl.innerHTML = items
-        .map(
-          (item) => `
-          <div class="saved-view-item">
-            <button type="button" class="saved-view-link" data-id="${item.id}" title="${item.label}">
-              ${item.label}${item.peakKw ? ` · ${item.peakKw.toFixed(0)} kWc` : ''}
-            </button>
-            <button type="button" class="saved-view-del" data-del="${item.id}" aria-label="Supprimer">×</button>
-          </div>`
-        )
-        .join('');
+      const nodes = items.map((item) => {
+        const row = document.createElement('div');
+        row.className = 'saved-view-item';
+
+        const linkBtn = document.createElement('button');
+        linkBtn.type = 'button';
+        linkBtn.className = 'saved-view-link';
+        linkBtn.dataset.id = item.id;
+        linkBtn.title = item.label;
+        const peakSuffix =
+          typeof item.peakKw === 'number' && Number.isFinite(item.peakKw) && item.peakKw > 0
+            ? ` · ${item.peakKw.toFixed(0)} kWc`
+            : '';
+        linkBtn.textContent = `${item.label}${peakSuffix}`;
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'saved-view-del';
+        delBtn.dataset.del = item.id;
+        delBtn.setAttribute('aria-label', 'Supprimer');
+        delBtn.textContent = '×';
+
+        row.append(linkBtn, delBtn);
+        return row;
+      });
+      savedViewsEl.replaceChildren(...nodes);
     };
 
     renderSavedViews();
@@ -904,9 +919,13 @@ async function init(): Promise<void> {
             suggestionsEl.hidden = true;
             return;
           }
-          suggestionsEl.innerHTML = lastCandidates
-            .map((c, idx) => `<li data-idx="${idx}">${c.label}</li>`)
-            .join('');
+          const items = lastCandidates.map((c, idx) => {
+            const li = document.createElement('li');
+            li.dataset.idx = String(idx);
+            li.textContent = c.label;
+            return li;
+          });
+          suggestionsEl.replaceChildren(...items);
           suggestionsEl.hidden = false;
         } catch {
           suggestionsEl.hidden = true;

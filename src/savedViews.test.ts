@@ -115,4 +115,28 @@ describe('SavedViewsStore (max 6 FIFO/LRU)', () => {
     store.remove(saved.id);
     expect(store.list()).toHaveLength(0);
   });
+
+  it('filters out malformed entries missing required numeric fields', () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      'lidar-solar-saved-views-v1',
+      JSON.stringify([
+        { id: 'bad-1', label: '<img src=x>', x: 'NaN' },
+        {
+          id: 'ok-1',
+          label: 'Valide',
+          x: 653070,
+          y: 6861908,
+          hour: 13,
+          month: 6,
+          colorMode: 'Altitude',
+          savedAt: 1700000000000,
+        },
+      ])
+    );
+    const store = createSavedViewsStore(storage);
+    const list = store.list();
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe('ok-1');
+  });
 });

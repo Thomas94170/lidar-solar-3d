@@ -26,6 +26,28 @@ export interface SavedViewsStore {
   remove: (id: string) => void;
 }
 
+function isValidSavedViewEntry(raw: unknown): raw is SavedViewEntry {
+  if (!raw || typeof raw !== 'object') return false;
+  const item = raw as Record<string, unknown>;
+  return (
+    typeof item.id === 'string' &&
+    typeof item.label === 'string' &&
+    typeof item.x === 'number' &&
+    Number.isFinite(item.x) &&
+    typeof item.y === 'number' &&
+    Number.isFinite(item.y) &&
+    typeof item.hour === 'number' &&
+    Number.isFinite(item.hour) &&
+    typeof item.month === 'number' &&
+    Number.isFinite(item.month) &&
+    typeof item.colorMode === 'string' &&
+    typeof item.savedAt === 'number' &&
+    Number.isFinite(item.savedAt) &&
+    (item.peakKw === undefined || (typeof item.peakKw === 'number' && Number.isFinite(item.peakKw))) &&
+    (item.mwhYear === undefined || (typeof item.mwhYear === 'number' && Number.isFinite(item.mwhYear)))
+  );
+}
+
 export function createSavedViewsStore(storage: Storage | null = getSafeLocalStorage()): SavedViewsStore {
   const readAll = (): SavedViewEntry[] => {
     if (!storage) return [];
@@ -33,7 +55,7 @@ export function createSavedViewsStore(storage: Storage | null = getSafeLocalStor
       const raw = storage.getItem(STORAGE_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as SavedViewEntry[]) : [];
+      return Array.isArray(parsed) ? parsed.filter(isValidSavedViewEntry) : [];
     } catch {
       return [];
     }

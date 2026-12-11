@@ -13,9 +13,42 @@
 
 interface WorkerEnv {
   GROQ_API_KEY?: string;
+  ALLOWED_ORIGIN?: string;
 }
 
-const ALLOWED_UPSTREAM_PREFIX = 'https://data.geopf.fr/';
+const COPC_URL_RE =
+  /^https:\/\/data\.geopf\.fr\/telechargement\/download\/LiDARHD-NUALID\/[A-Za-z0-9_.\-/]+\.copc\.laz$/;
+const RANGE_HEADER_RE = /^bytes=(\d+)-(\d+)$/;
+const MAX_RANGE_BYTES = 16 * 1024 * 1024;
+const GEOCODAGE_ALLOWED_PARAMS = new Set([
+  'q',
+  'limit',
+  'type',
+  'postcode',
+  'citycode',
+  'lat',
+  'lon',
+  'autocomplete',
+]);
+const WFS_ALLOWED_PARAMS = new Set([
+  'service',
+  'version',
+  'request',
+  'typeNames',
+  'typeName',
+  'outputFormat',
+  'srsName',
+  'bbox',
+  'count',
+  'maxFeatures',
+  'cql_filter',
+]);
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+  'https://thomas94170.github.io',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+]);
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 const GROQ_TEXT_MODEL = 'llama-3.1-8b-instant';
@@ -61,16 +94,28 @@ async function resolveGroqTextModel(apiKey: string): Promise<string> {
   return GROQ_TEXT_MODEL;
 }
 
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Range, Content-Type',
-  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
-};
+function resolveCorsOrigin(request: Request, env: WorkerEnv): string | null {
+  const origin = request.headers.get('Origin');
+  if (!origin) return null;
+  if (DEFAULT_ALLOWED_ORIGINS.has(origin)) return origin;
+  if (env.ALLOWED_ORIGIN && origin === env.ALLOWED_ORIGIN) return origin;
+  return null;
+}
 
-function withCors(response: Response, cacheControl?: string): Response {
+function buildCorsHeaders(corsOrigin: string | null, allowWildcardPublic = true): Record<string, string> {
+  const allowOrigin = corsOrigin ?? (allowWildcardPublic ? '*' : 'https://thomas94170.github.io');
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Range, Content-Type',
+    'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
+    Vary: 'Origin',
+  };
+}
+
+function withCors(response: Response, corsHeaders: Record<string, string>, cacheControl?: string): Response {
   const headers = new Headers(response.headers);
-  for (const [k, v] of Object.entries(CORS_HEADERS)) {
+  for (const [k, v] of Object.entries(corsHeaders)) {
     headers.set(k, v);
   }
   if (cacheControl) {
@@ -83,20 +128,35 @@ function withCors(response: Response, cacheControl?: string): Response {
   });
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  corsHeaders: Record<string, string> = buildCorsHeaders(null)
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json',
-      ...CORS_HEADERS,
+      ...corsHeaders,
     },
   });
 }
 
+async function hashClientIp(ip: string): Promise<string> {
+  const daySalt = new Date().toISOString().slice(0, 10);
+  const data = new TextEncoder().encode(`${daySalt}:${ip}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .slice(0, 12)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 async function checkAiRateLimit(request: Request): Promise<boolean> {
   const ip = request.headers.get('CF-Connecting-IP') ?? 'anonymous';
+  const ipHash = await hashClientIp(ip);
   const cache = (caches as unknown as { default: Cache }).default;
-  const keyUrl = `https://rate-limit.local/ai/${encodeURIComponent(ip)}`;
+  const keyUrl = `https://rate-limit.local/ai/${ipHash}`;
   const key = new Request(keyUrl, { method: 'GET' });
   const hit = await cache.match(key);
   const count = hit ? Number(await hit.text()) || 0 : 0;
@@ -112,30 +172,91 @@ async function checkAiRateLimit(request: Request): Promise<boolean> {
   return true;
 }
 
-async function handleAiReport(request: Request, env: WorkerEnv): Promise<Response> {
+function filterSearchParams(source: URLSearchParams, allowed: Set<string>): string {
+  const out = new URLSearchParams();
+  for (const [key, value] of source.entries()) {
+    if (allowed.has(key)) {
+      out.append(key, value.slice(0, 300));
+    }
+  }
+  const serialized = out.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
+function parseValidRangeHeader(raw: string | null): string | null | 'invalid' {
+  if (!raw) return null;
+  const match = RANGE_HEADER_RE.exec(raw.trim());
+  if (!match) return 'invalid';
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) {
+    return 'invalid';
+  }
+  if (end - start + 1 > MAX_RANGE_BYTES) {
+    return 'invalid';
+  }
+  return `bytes=${start}-${end}`;
+}
+
+async function handleAiReport(
+  request: Request,
+  env: WorkerEnv,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
   if (!env.GROQ_API_KEY) {
-    return jsonResponse({ error: 'GROQ_API_KEY non configurée côté Worker.' }, 503);
+    return jsonResponse({ error: 'GROQ_API_KEY non configurée côté Worker.' }, 503, corsHeaders);
   }
   if (!(await checkAiRateLimit(request))) {
     return new Response('Too Many Requests', {
       status: 429,
-      headers: { ...CORS_HEADERS, 'Retry-After': String(AI_RATE_LIMIT_WINDOW_S) },
+      headers: { ...corsHeaders, 'Retry-After': String(AI_RATE_LIMIT_WINDOW_S) },
     });
   }
 
   const rawText = await request.text();
   if (rawText.length > 1_500_000) {
-    return jsonResponse({ error: 'Payload trop volumineux.' }, 413);
+    return jsonResponse({ error: 'Payload trop volumineux.' }, 413, corsHeaders);
   }
 
-  const payload = JSON.parse(rawText) as Record<string, unknown>;
+  let payload: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(rawText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return jsonResponse({ error: 'Payload JSON invalide.' }, 400, corsHeaders);
+    }
+    payload = parsed as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ error: 'JSON malformé.' }, 400, corsHeaders);
+  }
+
   const imageBase64 =
     typeof payload.imageBase64 === 'string' && payload.imageBase64.startsWith('data:image/')
       ? payload.imageBase64
       : undefined;
 
-  const metricsSummary = { ...payload };
-  delete metricsSummary.imageBase64;
+  const allowedMetricKeys = [
+    'address',
+    'lambertX',
+    'lambertY',
+    'pointCount',
+    'canopyRatioPct',
+    'favorableAreaM2',
+    'totalRoofAreaM2',
+    'peakKw',
+    'annualMwh',
+    'sunHour',
+    'sunMonth',
+    'maxBuildingHeightM',
+  ] as const;
+  const metricsSummary: Record<string, string | number> = {};
+  for (const key of allowedMetricKeys) {
+    const val = payload[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      metricsSummary[key] = val;
+    } else if (typeof val === 'string') {
+      metricsSummary[key] = val.slice(0, 160);
+    }
+  }
 
   const systemPrompt =
     'Tu es un ingénieur conseil en énergie solaire photovoltaïque et urbanisme durable. ' +
@@ -180,35 +301,43 @@ async function handleAiReport(request: Request, env: WorkerEnv): Promise<Respons
   }
 
   if (groqRes.status === 429) {
-    return new Response('Too Many Requests', { status: 429, headers: CORS_HEADERS });
+    return new Response('Too Many Requests', { status: 429, headers: corsHeaders });
   }
   if (!groqRes.ok) {
-    const detail = await groqRes.text().catch(() => '');
-    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status}) ${detail}` }, 502);
+    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status})` }, 502, corsHeaders);
   }
 
   const data = (await groqRes.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
   const report = data.choices?.[0]?.message?.content?.trim() ?? '';
-  return jsonResponse({ report, model });
+  return jsonResponse({ report, model }, 200, corsHeaders);
 }
 
-async function handleAiCommand(request: Request, env: WorkerEnv): Promise<Response> {
+async function handleAiCommand(
+  request: Request,
+  env: WorkerEnv,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
   if (!env.GROQ_API_KEY) {
-    return jsonResponse({ error: 'GROQ_API_KEY non configurée côté Worker.' }, 503);
+    return jsonResponse({ error: 'GROQ_API_KEY non configurée côté Worker.' }, 503, corsHeaders);
   }
   if (!(await checkAiRateLimit(request))) {
     return new Response('Too Many Requests', {
       status: 429,
-      headers: { ...CORS_HEADERS, 'Retry-After': String(AI_RATE_LIMIT_WINDOW_S) },
+      headers: { ...corsHeaders, 'Retry-After': String(AI_RATE_LIMIT_WINDOW_S) },
     });
   }
 
-  const body = (await request.json()) as { prompt?: unknown };
-  const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 500) : '';
+  let body: { prompt?: unknown };
+  try {
+    body = (await request.json()) as { prompt?: unknown };
+  } catch {
+    return jsonResponse({ error: 'JSON malformé.' }, 400, corsHeaders);
+  }
+  const prompt = typeof body?.prompt === 'string' ? body.prompt.trim().slice(0, 500) : '';
   if (!prompt) {
-    return jsonResponse({ error: 'Instruction vide.' }, 400);
+    return jsonResponse({ error: 'Instruction vide.' }, 400, corsHeaders);
   }
 
   const systemPrompt =
@@ -240,78 +369,108 @@ async function handleAiCommand(request: Request, env: WorkerEnv): Promise<Respon
   });
 
   if (groqRes.status === 429) {
-    return new Response('Too Many Requests', { status: 429, headers: CORS_HEADERS });
+    return new Response('Too Many Requests', { status: 429, headers: corsHeaders });
   }
   if (!groqRes.ok) {
-    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status})` }, 502);
+    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status})` }, 502, corsHeaders);
   }
 
   const data = (await groqRes.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
   const rawJson = data.choices?.[0]?.message?.content ?? '{}';
-  const command = JSON.parse(rawJson) as Record<string, unknown>;
-  return jsonResponse({ command });
+  let command: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      command = parsed as Record<string, unknown>;
+    }
+  } catch {
+    command = {};
+  }
+  return jsonResponse({ command }, 200, corsHeaders);
 }
 
 export default {
   async fetch(request: Request, env: WorkerEnv = {}): Promise<Response> {
+    const url = new URL(request.url);
+    const allowedOrigin = resolveCorsOrigin(request, env);
+    const isAiRoute = url.pathname === '/ai-report' || url.pathname === '/ai-command';
+    const corsHeaders = buildCorsHeaders(allowedOrigin, !isAiRoute);
+
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      if (isAiRoute && !allowedOrigin) {
+        return new Response('Forbidden Origin', { status: 403, headers: corsHeaders });
+      }
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    const url = new URL(request.url);
+    if (isAiRoute && !allowedOrigin) {
+      return jsonResponse({ error: 'Origine non autorisée.' }, 403, corsHeaders);
+    }
 
     if (request.method === 'POST' && url.pathname === '/ai-report') {
-      return handleAiReport(request, env);
+      return handleAiReport(request, env, corsHeaders);
     }
     if (request.method === 'POST' && url.pathname === '/ai-command') {
-      return handleAiCommand(request, env);
+      return handleAiCommand(request, env, corsHeaders);
     }
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return new Response('Method Not Allowed', { status: 405, headers: CORS_HEADERS });
+      return new Response('Method Not Allowed', { status: 405, headers: corsHeaders });
     }
 
     let upstreamUrl: string | null = null;
     let ttlSeconds = 3600;
 
     if (url.pathname === '/geocodage') {
-      upstreamUrl = `https://data.geopf.fr/geocodage/search${url.search}`;
+      upstreamUrl = `https://data.geopf.fr/geocodage/search${filterSearchParams(
+        url.searchParams,
+        GEOCODAGE_ALLOWED_PARAMS
+      )}`;
       ttlSeconds = 3600;
     } else if (url.pathname === '/wfs') {
-      upstreamUrl = `https://data.geopf.fr/wfs/ows${url.search}`;
+      upstreamUrl = `https://data.geopf.fr/wfs/ows${filterSearchParams(
+        url.searchParams,
+        WFS_ALLOWED_PARAMS
+      )}`;
       ttlSeconds = 86400;
     } else if (url.pathname === '/copc') {
       const target = url.searchParams.get('url');
-      if (!target || !target.startsWith(ALLOWED_UPSTREAM_PREFIX)) {
-        return new Response('Invalid target URL', { status: 400, headers: CORS_HEADERS });
+      if (!target || target.includes('..') || !COPC_URL_RE.test(target)) {
+        return new Response('Invalid target URL', { status: 400, headers: corsHeaders });
       }
       upstreamUrl = target;
       ttlSeconds = 604800; // 7 jours pour les blocs COPC immuables
     }
 
     if (!upstreamUrl) {
-      return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+      return new Response('Not Found', { status: 404, headers: corsHeaders });
     }
 
-    const rangeHeader = request.headers.get('Range');
+    const rangeHeader = parseValidRangeHeader(request.headers.get('Range'));
+    if (rangeHeader === 'invalid') {
+      return new Response('Invalid Range Header', { status: 416, headers: corsHeaders });
+    }
+
+    const cache = (caches as unknown as { default: Cache }).default;
     const cacheKeyUrl = new URL(upstreamUrl);
     if (rangeHeader) {
       cacheKeyUrl.searchParams.set('__range', rangeHeader);
     }
-
-    const cache = (caches as unknown as { default: Cache }).default;
     const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
-    const cached = await cache.match(cacheKey);
-    if (cached) {
-      const origStatus = Number(cached.headers.get('X-Original-Status'));
-      if (origStatus === 206) {
-        const headers = new Headers(cached.headers);
-        headers.delete('X-Original-Status');
-        return withCors(new Response(cached.body, { status: 206, headers }));
+
+    if (request.method === 'GET') {
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const origStatus = Number(cached.headers.get('X-Original-Status'));
+        if (origStatus === 206) {
+          const headers = new Headers(cached.headers);
+          headers.delete('X-Original-Status');
+          return withCors(new Response(cached.body, { status: 206, headers }), corsHeaders);
+        }
+        return withCors(cached, corsHeaders);
       }
-      return withCors(cached);
     }
 
     const upstreamHeaders = new Headers();
@@ -322,10 +481,16 @@ export default {
     const upstreamRes = await fetch(upstreamUrl, {
       method: request.method,
       headers: upstreamHeaders,
+      redirect: 'manual',
     });
+
+    if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+      return new Response('Upstream Redirect Blocked', { status: 502, headers: corsHeaders });
+    }
 
     const response = withCors(
       upstreamRes,
+      corsHeaders,
       upstreamRes.ok ? `public, max-age=${ttlSeconds}` : 'no-store'
     );
 
