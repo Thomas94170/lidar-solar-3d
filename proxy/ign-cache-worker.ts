@@ -17,10 +17,49 @@ interface WorkerEnv {
 
 const ALLOWED_UPSTREAM_PREFIX = 'https://data.geopf.fr/';
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_TEXT_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
+const GROQ_TEXT_MODEL = 'llama-3.1-8b-instant';
 const GROQ_VISION_MODEL = 'meta-llama/llama-4-scout-17b-16e-instruct';
+const PREFERRED_TEXT_MODELS = [
+  'llama-3.3-70b-versatile',
+  'openai/gpt-oss-120b',
+  'qwen/qwen3-32b',
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-20b',
+];
 const AI_RATE_LIMIT_MAX = 20;
 const AI_RATE_LIMIT_WINDOW_S = 3600;
+
+let cachedTextModel: string | null = null;
+
+async function resolveGroqTextModel(apiKey: string): Promise<string> {
+  if (cachedTextModel) return cachedTextModel;
+  try {
+    const res = await fetch(GROQ_MODELS_URL, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: Array<{ id?: string }> };
+      const ids = (json.data ?? []).map((m) => m.id ?? '').filter(Boolean);
+      for (const preferred of PREFERRED_TEXT_MODELS) {
+        if (ids.includes(preferred)) {
+          cachedTextModel = preferred;
+          return preferred;
+        }
+      }
+      const fallback = ids.find(
+        (id) => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts')
+      );
+      if (fallback) {
+        cachedTextModel = fallback;
+        return fallback;
+      }
+    }
+  } catch {
+    // Ignore and use default
+  }
+  return GROQ_TEXT_MODEL;
+}
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -105,7 +144,8 @@ async function handleAiReport(request: Request, env: WorkerEnv): Promise<Respons
 
   const userText = `Analyse cette zone urbaine issue du LiDAR HD IGN :\n${JSON.stringify(metricsSummary, null, 2)}`;
 
-  let model = imageBase64 ? GROQ_VISION_MODEL : GROQ_TEXT_MODEL;
+  const fallbackTextModel = await resolveGroqTextModel(env.GROQ_API_KEY);
+  let model = imageBase64 ? GROQ_VISION_MODEL : fallbackTextModel;
   const userContent = imageBase64
     ? [
         { type: 'text', text: userText },
@@ -133,9 +173,9 @@ async function handleAiReport(request: Request, env: WorkerEnv): Promise<Respons
 
   let groqRes = await callGroq(model, userContent);
 
-  // Fallback automatique vers le modèle texte si le modèle vision est indisponible (404/400)
-  if ((groqRes.status === 404 || groqRes.status === 400) && model !== GROQ_TEXT_MODEL) {
-    model = GROQ_TEXT_MODEL;
+  // Fallback automatique vers le modèle texte disponible si le modèle vision est indisponible
+  if ((groqRes.status === 404 || groqRes.status === 400) && model !== fallbackTextModel) {
+    model = fallbackTextModel;
     groqRes = await callGroq(model, userText);
   }
 
@@ -179,6 +219,7 @@ async function handleAiCommand(request: Request, env: WorkerEnv): Promise<Respon
     'visibleClasses ({ ground, lowVeg, medVeg, highVeg, buildings, water, other } booléens), ' +
     'searchAddress (chaîne si une adresse/ville est demandée).';
 
+  const commandModel = await resolveGroqTextModel(env.GROQ_API_KEY);
   const groqRes = await fetch(GROQ_CHAT_URL, {
     method: 'POST',
     headers: {
@@ -186,7 +227,7 @@ async function handleAiCommand(request: Request, env: WorkerEnv): Promise<Respon
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: GROQ_TEXT_MODEL,
+      model: commandModel,
       temperature: 0,
       max_tokens: 300,
       response_format: { type: 'json_object' },
