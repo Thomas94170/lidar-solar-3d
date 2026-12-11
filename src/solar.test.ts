@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   computeRoofNormals,
+  computeRoofNormalsFromArrays,
   computeSunDirection,
   evaluateSolarPotentialBatch,
+  lambert93ToLatitudeDeg,
 } from './solar';
 
 function makeBuildingGrid(
@@ -98,5 +100,59 @@ describe('solar model', () => {
     );
 
     expect(southEval.favorableRoofAreaM2).toBeGreaterThan(northEval.favorableRoofAreaM2);
+  });
+
+  it('adapts sun elevation to dynamic latitude derived from Lambert-93', () => {
+    const latMarseille = lambert93ToLatitudeDeg(6247000);
+    const latDunkerque = lambert93ToLatitudeDeg(7104000);
+    expect(latMarseille).toBeCloseTo(43.3, 0);
+    expect(latDunkerque).toBeCloseTo(51.0, 0);
+
+    const sunMarseille = computeSunDirection(13, 12, latMarseille);
+    const sunDunkerque = computeSunDirection(13, 12, latDunkerque);
+    expect(sunMarseille.elevationDeg).toBeGreaterThan(sunDunkerque.elevationDeg + 5);
+  });
+
+  it('penalizes annual kWh/m²/year when a taller obstacle to the South casts a shadow', () => {
+    // Scène 1 : toit plat dégagé à y=6
+    const ptsOpen: number[] = [];
+    const clsOpen: number[] = [];
+    for (let x = 0; x <= 6; x += 1.5) {
+      for (let z = 0; z <= 6; z += 1.5) {
+        ptsOpen.push(x, 6, z);
+        clsOpen.push(6);
+      }
+    }
+
+    // Scène 2 : même toit à y=6, mais avec un immeuble de 26 m juste au Sud (+Z = 9..15)
+    const ptsShaded = [...ptsOpen];
+    const clsShaded = [...clsOpen];
+    for (let x = -3; x <= 9; x += 1.5) {
+      for (let z = 9; z <= 15; z += 1.5) {
+        ptsShaded.push(x, 26, z);
+        clsShaded.push(6);
+      }
+    }
+
+    const openRoof = computeRoofNormalsFromArrays(
+      new Float32Array(ptsOpen),
+      new Uint8Array(clsOpen),
+      clsOpen.length,
+      48.85
+    ).roofData;
+
+    const shadedRoof = computeRoofNormalsFromArrays(
+      new Float32Array(ptsShaded),
+      new Uint8Array(clsShaded),
+      clsShaded.length,
+      48.85
+    ).roofData;
+
+    const sun = computeSunDirection(13, 6, 48.85);
+    const openEval = evaluateSolarPotentialBatch([openRoof], sun.direction, sun.elevationDeg, sun.azimuthDeg);
+    const shadedEval = evaluateSolarPotentialBatch([shadedRoof], sun.direction, sun.elevationDeg, sun.azimuthDeg);
+
+    expect(openEval.annualYieldKwhM2).toBeGreaterThan(150);
+    expect(shadedEval.annualYieldKwhM2).toBeLessThan(openEval.annualYieldKwhM2 * 0.9);
   });
 });

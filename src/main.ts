@@ -10,6 +10,7 @@ import {
   computeRoofNormals,
   computeSunDirection,
   evaluateSolarPotentialBatch,
+  lambert93ToLatitudeDeg,
   type RoofAnalysisData,
 } from './solar';
 import { fetchTileManifest, TileManager } from './tileManager';
@@ -121,6 +122,7 @@ async function init(): Promise<void> {
   const baseUrl = import.meta.env.BASE_URL;
   let currentHour = 13.0;
   let currentMonth = 6;
+  let currentLatitudeDeg = 48.85;
 
   try {
     let minY = 0;
@@ -177,7 +179,7 @@ async function init(): Promise<void> {
       currentHour = hour;
       currentMonth = month;
 
-      const sun = computeSunDirection(hour, month);
+      const sun = computeSunDirection(hour, month, currentLatitudeDeg);
       (pointMaterial.uniforms.uSunDir.value as THREE.Vector3).copy(sun.direction);
       sunSphere.position
         .copy(sun.direction)
@@ -198,6 +200,7 @@ async function init(): Promise<void> {
         sun.azimuthDeg
       );
 
+      const mwhYear = solar.annualYieldKwhYear / 1000;
       solarMetricsEl.innerHTML = `
         <div class="metric-card">
           <span class="label">Toiture Favorable</span>
@@ -205,7 +208,7 @@ async function init(): Promise<void> {
         </div>
         <div class="metric-card">
           <span class="label">Potentiel PV</span>
-          <span class="value">${solar.estimatedPeakKw.toFixed(0)} kWc</span>
+          <span class="value">${solar.estimatedPeakKw.toFixed(0)} kWc · ${mwhYear.toFixed(0)} MWh/an</span>
         </div>
       `;
 
@@ -252,6 +255,7 @@ async function init(): Promise<void> {
     // Tente d'abord le mode multi-tuiles (public/tiles/manifest.json), sinon fallback sample.bin
     try {
       const manifest = await fetchTileManifest(baseUrl);
+      currentLatitudeDeg = lambert93ToLatitudeDeg(manifest.globalOriginY);
       minY = manifest.minY;
       maxY = manifest.maxY;
       pointMaterial.uniforms.uMinY.value = minY;
@@ -289,6 +293,7 @@ async function init(): Promise<void> {
       refreshTileHud();
     } catch {
       const { geometry, metadata } = await loadLidarBin(`${baseUrl}sample.bin`);
+      currentLatitudeDeg = lambert93ToLatitudeDeg(metadata.originY);
       minY = metadata.minY;
       maxY = metadata.maxY;
       fallbackMeta = metadata;
@@ -298,7 +303,7 @@ async function init(): Promise<void> {
       pointMaterial.uniforms.uMaxHeightFilter.value = Math.ceil(maxY);
 
       singleMetrics = computeUrbanMetrics(geometry);
-      singleRoofData = computeRoofNormals(geometry);
+      singleRoofData = computeRoofNormals(geometry, currentLatitudeDeg);
 
       singleMesh = new THREE.Points(geometry, pointMaterial);
       scene.add(singleMesh);
@@ -329,6 +334,7 @@ async function init(): Promise<void> {
       keepSingleUntilLoaded: boolean
     ): Promise<void> {
       if (!pointMaterial) return;
+      currentLatitudeDeg = lambert93ToLatitudeDeg(originY);
       const { CopcTileManager: LazyCopcTileManager } = await import('./copcTileManager');
 
       let copcManager: CopcTileManager | null = null;

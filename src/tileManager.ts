@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
-import { computeRoofNormals, type RoofAnalysisData } from './solar';
+import { computeRoofNormals, lambert93ToLatitudeDeg, type RoofAnalysisData } from './solar';
 
 export interface TileDescriptor {
   id: string;
@@ -161,7 +161,7 @@ export class TileManager {
       }
 
       const metrics = computeUrbanMetrics(geometry);
-      const roofData = computeRoofNormals(geometry);
+      const roofData = computeRoofNormals(geometry, lambert93ToLatitudeDeg(metadata.originY));
 
       const mesh = new THREE.Points(geometry, this.material);
       mesh.position.set(
