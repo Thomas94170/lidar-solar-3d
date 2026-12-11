@@ -212,8 +212,9 @@ async function handleAiCommand(request: Request, env: WorkerEnv): Promise<Respon
   }
 
   const systemPrompt =
-    'Tu traduis une demande utilisateur en JSON strict pour piloter une scène 3D LiDAR solaire. ' +
-    'Retourne uniquement un objet JSON avec les champs pertinents parmi : ' +
+    'Tu traduis une demande utilisateur en JSON strict pour piloter uniquement une scène 3D LiDAR solaire. ' +
+    'Si la demande est hors sujet (bricolage, programmation, recette, chat général, etc.), retourne exactement {}. ' +
+    'Sinon retourne uniquement un objet JSON avec les champs pertinents parmi : ' +
     'colorMode ("Classification IGN" | "Altitude" | "Potentiel Solaire"), ' +
     'sunHour (nombre 6..21), sunMonth (entier 1..12), minHeight (nombre >=0), maxHeight (nombre >=0), ' +
     'visibleClasses ({ ground, lowVeg, medVeg, highVeg, buildings, water, other } booléens), ' +

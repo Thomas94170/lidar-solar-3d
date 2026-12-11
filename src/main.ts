@@ -48,6 +48,7 @@ async function init(): Promise<void> {
   const aiCmdForm = document.getElementById('ai-cmd-form') as HTMLFormElement | null;
   const aiCmdInput = document.getElementById('ai-cmd-input') as HTMLInputElement | null;
   const aiCmdSubmit = document.getElementById('ai-cmd-submit') as HTMLButtonElement | null;
+  const aiCmdReset = document.getElementById('ai-cmd-reset') as HTMLButtonElement | null;
   const aiModalEl = document.getElementById('ai-modal') as HTMLElement | null;
   const aiModalClose = document.getElementById('ai-modal-close') as HTMLButtonElement | null;
   const aiModalCopy = document.getElementById('ai-modal-copy') as HTMLButtonElement | null;
@@ -72,6 +73,7 @@ async function init(): Promise<void> {
     !aiCmdForm ||
     !aiCmdInput ||
     !aiCmdSubmit ||
+    !aiCmdReset ||
     !aiModalEl ||
     !aiModalClose ||
     !aiModalCopy ||
@@ -723,8 +725,11 @@ async function init(): Promise<void> {
       window.print();
     });
 
-    const applyAiSceneCommand = async (rawCmd: AiSceneCommand) => {
+    const applyAiSceneCommand = async (rawCmd: AiSceneCommand): Promise<boolean> => {
       const cmd = sanitizeAiCommand(rawCmd, { minY, maxY });
+      if (Object.keys(cmd).length === 0) {
+        return false;
+      }
       const ctrls = gui.controllersRecursive();
 
       if (cmd.colorMode) {
@@ -774,7 +779,29 @@ async function init(): Promise<void> {
           await loadAddressScene(candidates[0]);
         }
       }
+      return true;
     };
+
+    aiCmdReset.addEventListener('click', () => {
+      aiCmdInput.value = '';
+      void applyAiSceneCommand({
+        colorMode: 'Classification IGN',
+        sunHour: 13,
+        sunMonth: 6,
+        minHeight: Math.floor(minY),
+        maxHeight: Math.ceil(maxY) + 1,
+        visibleClasses: {
+          ground: true,
+          lowVeg: true,
+          medVeg: true,
+          highVeg: true,
+          buildings: true,
+          water: true,
+          other: true,
+        },
+      });
+      statsEl.textContent = 'Filtres réinitialisés.';
+    });
 
     aiCmdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -785,8 +812,10 @@ async function init(): Promise<void> {
       aiCmdSubmit.textContent = '…';
       try {
         const cmd = await requestAiCommand(prompt);
-        await applyAiSceneCommand(cmd);
-        statsEl.textContent = `Commande IA appliquée : "${prompt}"`;
+        const applied = await applyAiSceneCommand(cmd);
+        statsEl.textContent = applied
+          ? `Commande IA appliquée : "${prompt}"`
+          : 'Commande hors périmètre (aucune action 3D reconnue).';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         statsEl.textContent = `Commande IA : ${msg}`;

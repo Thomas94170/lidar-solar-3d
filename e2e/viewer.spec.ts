@@ -174,6 +174,10 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     await page.locator('#ai-cmd-submit').click();
     await expect(page.locator('#stats')).toContainText('Commande IA', { timeout: 5_000 });
 
+    await page.locator('#ai-cmd-reset').click();
+    await expect(page.locator('#ai-cmd-input')).toHaveValue('');
+    await expect(page.locator('#stats')).toContainText('Filtres réinitialisés');
+
     expect(errors).toEqual([]);
   });
 });
