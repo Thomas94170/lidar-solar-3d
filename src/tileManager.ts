@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
+import type { TileFootprint } from './minimap';
 import { computeRoofNormals, lambert93ToLatitudeDeg, type RoofAnalysisData } from './solar';
 
 export interface TileDescriptor {
@@ -193,6 +194,16 @@ export class TileManager {
 
   getLoadedRoofData(): RoofAnalysisData[] {
     return Array.from(this.loadedTiles.values(), (t) => t.roofData);
+  }
+
+  getLoadedTileBounds(): TileFootprint[] {
+    const half = this.manifest.tileSize * 0.5;
+    return Array.from(this.loadedTiles.values(), (t) => ({
+      minX: t.metadata.originX - half,
+      minY: t.metadata.originY - half,
+      maxX: t.metadata.originX + half,
+      maxY: t.metadata.originY + half,
+    }));
   }
 
   getAggregatedStats(): AggregatedUrbanStats {

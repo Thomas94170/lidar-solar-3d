@@ -5,6 +5,7 @@ import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
+import { createMinimap, type MinimapController, type TileFootprint } from './minimap';
 import { createPointPicker, type PointPicker } from './picker';
 import {
   computeRoofNormals,
@@ -20,6 +21,7 @@ import fragmentShader from './shaders/point.frag.glsl?raw';
 
 async function init(): Promise<void> {
   const container = document.getElementById('app');
+  const minimapEl = document.getElementById('minimap');
   const statsEl = document.getElementById('stats');
   const metricsEl = document.getElementById('canopy-metrics');
   const solarMetricsEl = document.getElementById('solar-metrics');
@@ -117,12 +119,15 @@ async function init(): Promise<void> {
   let tileManager: TileManager | CopcTileManager | null = null;
   let singleMesh: THREE.Points | null = null;
   let picker: PointPicker | null = null;
+  let minimap: MinimapController | null = null;
   let activateCopcFallbackAtOrigin: (() => void) | null = null;
 
   const baseUrl = import.meta.env.BASE_URL;
   let currentHour = 13.0;
   let currentMonth = 6;
   let currentLatitudeDeg = 48.85;
+  let sceneOriginX = 652000;
+  let sceneOriginY = 6862000;
 
   try {
     let minY = 0;
@@ -255,6 +260,8 @@ async function init(): Promise<void> {
     // Tente d'abord le mode multi-tuiles (public/tiles/manifest.json), sinon fallback sample.bin
     try {
       const manifest = await fetchTileManifest(baseUrl);
+      sceneOriginX = manifest.globalOriginX;
+      sceneOriginY = manifest.globalOriginY;
       currentLatitudeDeg = lambert93ToLatitudeDeg(manifest.globalOriginY);
       minY = manifest.minY;
       maxY = manifest.maxY;
@@ -293,6 +300,8 @@ async function init(): Promise<void> {
       refreshTileHud();
     } catch {
       const { geometry, metadata } = await loadLidarBin(`${baseUrl}sample.bin`);
+      sceneOriginX = metadata.originX;
+      sceneOriginY = metadata.originY;
       currentLatitudeDeg = lambert93ToLatitudeDeg(metadata.originY);
       minY = metadata.minY;
       maxY = metadata.maxY;
@@ -334,6 +343,8 @@ async function init(): Promise<void> {
       keepSingleUntilLoaded: boolean
     ): Promise<void> {
       if (!pointMaterial) return;
+      sceneOriginX = originX;
+      sceneOriginY = originY;
       currentLatitudeDeg = lambert93ToLatitudeDeg(originY);
       const { CopcTileManager: LazyCopcTileManager } = await import('./copcTileManager');
 
@@ -392,6 +403,30 @@ async function init(): Promise<void> {
       fallbackMeta,
       inspectorEl
     );
+
+    if (minimapEl) {
+      minimap = createMinimap(minimapEl, (targetLambertX, targetLambertY) => {
+        const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+        const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+        const curLambertX = sceneOriginX + controls.target.x + offsetX;
+        const curLambertY = sceneOriginY - (controls.target.z + offsetZ);
+        const dx = targetLambertX - curLambertX;
+        const dz = -(targetLambertY - curLambertY);
+
+        cameraTransition = {
+          targetPos: new THREE.Vector3(
+            camera.position.x + dx,
+            camera.position.y,
+            camera.position.z + dz
+          ),
+          targetLook: new THREE.Vector3(
+            controls.target.x + dx,
+            controls.target.y,
+            controls.target.z + dz
+          ),
+        };
+      });
+    }
 
     createUI({
       material: pointMaterial,
@@ -560,6 +595,26 @@ async function init(): Promise<void> {
       });
     }
 
+    if (minimap) {
+      const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+      const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+      const targetLambertX = sceneOriginX + controls.target.x + offsetX;
+      const targetLambertY = sceneOriginY - (controls.target.z + offsetZ);
+      const footprints: TileFootprint[] = tileManager
+        ? tileManager.getLoadedTileBounds()
+        : singleMesh
+          ? [
+              {
+                minX: sceneOriginX - 150,
+                minY: sceneOriginY - 150,
+                maxX: sceneOriginX + 150,
+                maxY: sceneOriginY + 150,
+              },
+            ]
+          : [];
+      minimap.update(targetLambertX, targetLambertY, footprints);
+    }
+
     renderer.render(scene, camera);
   };
   animate();
@@ -568,6 +623,7 @@ async function init(): Promise<void> {
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', onResize);
     picker?.dispose();
+    minimap?.dispose();
     tileManager?.dispose();
     controls.removeEventListener('start', cancelCameraTransition);
     controls.dispose();

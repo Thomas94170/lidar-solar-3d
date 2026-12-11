@@ -3,6 +3,7 @@ import { processCopcTileInWorker } from './copcWorkerClient';
 import { findIgnCopcTilesInBBox } from './geocoding';
 import type { LidarMetadata } from './lidarLoader';
 import type { UrbanMetrics } from './metrics';
+import type { TileFootprint } from './minimap';
 import type { RoofAnalysisData } from './solar';
 import type { AggregatedUrbanStats } from './tileManager';
 
@@ -236,6 +237,16 @@ export class CopcTileManager {
 
   getLoadedRoofData(): RoofAnalysisData[] {
     return Array.from(this.loadedTiles.values(), (t) => t.roofData);
+  }
+
+  getLoadedTileBounds(): TileFootprint[] {
+    const half = COPC_TILE_SIZE_M * 0.5;
+    return Array.from(this.loadedTiles.values(), (t) => ({
+      minX: t.metadata.originX - half,
+      minY: t.metadata.originY - half,
+      maxX: t.metadata.originX + half,
+      maxY: t.metadata.originY + half,
+    }));
   }
 
   getAggregatedStats(): AggregatedUrbanStats {
