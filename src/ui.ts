@@ -25,6 +25,7 @@ export interface UIOptions {
   maxY: number;
   initialHour: number;
   initialMonth: number;
+  initialColorMode?: ColorModeName;
   onSunChange: (hour: number, month: number) => void;
   onColorModeChange: (mode: ColorModeName) => void;
   onCameraPreset: (preset: CameraPreset) => void;
@@ -37,6 +38,7 @@ export function createUI(options: UIOptions): GUI {
     maxY,
     initialHour,
     initialMonth,
+    initialColorMode = 'Classification IGN',
     onSunChange,
     onColorModeChange,
     onCameraPreset,
@@ -44,7 +46,7 @@ export function createUI(options: UIOptions): GUI {
   const gui = new GUI({ title: 'Contrôles LiDAR' });
 
   const state: ViewerControls = {
-    colorMode: 'Classification IGN',
+    colorMode: initialColorMode,
     pointSize: 2.4,
     maxHeight: Math.ceil(maxY),
     sunHour: initialHour,

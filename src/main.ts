@@ -16,6 +16,11 @@ import {
 } from './solar';
 import { fetchTileManifest, TileManager } from './tileManager';
 import { createUI, type CameraPreset, type ColorModeName } from './ui';
+import {
+  colorModeToUniform,
+  parseViewStateFromSearch,
+  serializeViewStateToUrl,
+} from './viewState';
 import vertexShader from './shaders/point.vert.glsl?raw';
 import fragmentShader from './shaders/point.frag.glsl?raw';
 
@@ -32,6 +37,7 @@ async function init(): Promise<void> {
   const addressInput = document.getElementById('address-input') as HTMLInputElement | null;
   const addressSubmit = document.getElementById('address-submit') as HTMLButtonElement | null;
   const suggestionsEl = document.getElementById('address-suggestions') as HTMLUListElement | null;
+  const shareBtn = document.getElementById('share-btn') as HTMLButtonElement | null;
   if (
     !container ||
     !statsEl ||
@@ -43,7 +49,8 @@ async function init(): Promise<void> {
     !addressForm ||
     !addressInput ||
     !addressSubmit ||
-    !suggestionsEl
+    !suggestionsEl ||
+    !shareBtn
   ) {
     return;
   }
@@ -122,9 +129,11 @@ async function init(): Promise<void> {
   let minimap: MinimapController | null = null;
   let activateCopcFallbackAtOrigin: (() => void) | null = null;
 
+  const initialUrlState = parseViewStateFromSearch(window.location.search);
   const baseUrl = import.meta.env.BASE_URL;
-  let currentHour = 13.0;
-  let currentMonth = 6;
+  let currentHour = initialUrlState.hour;
+  let currentMonth = initialUrlState.month;
+  let currentColorMode: ColorModeName = initialUrlState.colorMode;
   let currentLatitudeDeg = 48.85;
   let sceneOriginX = 652000;
   let sceneOriginY = 6862000;
@@ -147,7 +156,7 @@ async function init(): Promise<void> {
         uMinY: { value: minY },
         uMaxY: { value: maxY },
         uMaxHeightFilter: { value: 35 },
-        uColorMode: { value: 0 },
+        uColorMode: { value: colorModeToUniform(currentColorMode) },
         uClassVisibility: { value: [1, 1, 1, 1, 1, 1, 1] },
         uSunDir: { value: initialSun.direction.clone() },
       },
@@ -224,6 +233,7 @@ async function init(): Promise<void> {
     };
 
     const updateLegend = (mode: ColorModeName) => {
+      currentColorMode = mode;
       if (mode === 'Classification IGN') {
         legendEl.className = 'legend';
         legendEl.innerHTML = `
@@ -257,9 +267,24 @@ async function init(): Promise<void> {
       }
     };
 
-    // Tente d'abord le mode multi-tuiles (public/tiles/manifest.json), sinon fallback sample.bin
-    try {
-      const manifest = await fetchTileManifest(baseUrl);
+    // 1. Deep-link URL (?x=...&y=...) prioritaire : démarre directement en COPC sur la zone partagée
+    if (initialUrlState.x !== null && initialUrlState.y !== null) {
+      if (initialUrlState.label) {
+        addressInput.value = initialUrlState.label;
+      }
+      fallbackMeta = {
+        pointCount: 0,
+        minY: 0,
+        maxY: 30,
+        originX: initialUrlState.x,
+        originY: initialUrlState.y,
+        originZ: 0,
+      };
+      await startCopcStreaming(initialUrlState.x, initialUrlState.y, false);
+    } else {
+      // 2. Sinon tente le mode multi-tuiles local (public/tiles/manifest.json), sinon fallback sample.bin
+      try {
+        const manifest = await fetchTileManifest(baseUrl);
       sceneOriginX = manifest.globalOriginX;
       sceneOriginY = manifest.globalOriginY;
       currentLatitudeDeg = lambert93ToLatitudeDeg(manifest.globalOriginY);
@@ -335,6 +360,7 @@ async function init(): Promise<void> {
         activateCopcFallbackAtOrigin = null;
         void startCopcStreaming(metadata.originX, metadata.originY, true);
       };
+    }
     }
 
     async function startCopcStreaming(
@@ -426,9 +452,36 @@ async function init(): Promise<void> {
       maxY,
       initialHour: currentHour,
       initialMonth: currentMonth,
+      initialColorMode: currentColorMode,
       onSunChange: updateSolar,
       onColorModeChange: updateLegend,
       onCameraPreset: setCameraPreset,
+    });
+    updateLegend(currentColorMode);
+
+    shareBtn.addEventListener('click', async () => {
+      const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+      const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+      const x = sceneOriginX + controls.target.x + offsetX;
+      const y = sceneOriginY - (controls.target.z + offsetZ);
+      const shareUrl = serializeViewStateToUrl(window.location.href, {
+        x,
+        y,
+        hour: currentHour,
+        month: currentMonth,
+        colorMode: currentColorMode,
+        label: addressInput.value.trim(),
+      });
+      window.history.replaceState(null, '', shareUrl);
+      try {
+        await navigator.clipboard?.writeText(shareUrl);
+        shareBtn.textContent = 'Lien copié !';
+      } catch {
+        shareBtn.textContent = 'URL mise à jour';
+      }
+      window.setTimeout(() => {
+        shareBtn.textContent = 'Partager le lien';
+      }, 1800);
     });
 
     // Navigation par adresse (Géocodage IGN + WFS + streaming COPC continu par tuiles 200m)
