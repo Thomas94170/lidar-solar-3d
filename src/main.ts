@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { CopcTileManager } from './copcTileManager';
+import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
@@ -319,51 +319,62 @@ async function init(): Promise<void> {
       activateCopcFallbackAtOrigin = () => {
         if (!pointMaterial || tileManager) return;
         activateCopcFallbackAtOrigin = null;
-
-        const refreshCopcHud = (status?: string) => {
-          if (!(tileManager instanceof CopcTileManager) || !pointMaterial) return;
-          const agg = tileManager.getAggregatedStats();
-
-          if (agg.loadedTileCount > 0 && singleMesh) {
-            scene.remove(singleMesh);
-            singleMesh.geometry.dispose();
-            singleMesh = null;
-          }
-
-          if (Number.isFinite(tileManager.minY) && Number.isFinite(tileManager.maxY)) {
-            minY = tileManager.minY;
-            maxY = tileManager.maxY;
-            pointMaterial.uniforms.uMinY.value = minY;
-            pointMaterial.uniforms.uMaxY.value = maxY;
-            pointMaterial.uniforms.uMaxHeightFilter.value = Math.ceil(maxY) + 1;
-          }
-
-          if (agg.loadedTileCount > 0) {
-            renderUrbanMetrics(
-              agg.canopyCoverPct,
-              agg.buildingCoverPct,
-              agg.vegCoverPct,
-              agg.maxBuildingHeight
-            );
-            updateSolar(currentHour, currentMonth);
-          }
-
-          statsEl.textContent = status
-            ? `COPC · ${status} (${agg.loadedTileCount} tuiles)`
-            : `COPC · ${agg.loadedTileCount} tuiles · ${agg.loadedPoints.toLocaleString('fr-FR')} pts · ${(agg.analyzedAreaM2 / 10000).toFixed(1)} ha`;
-        };
-
-        const copcManager = new CopcTileManager(
-          metadata.originX,
-          metadata.originY,
-          baseUrl,
-          pointMaterial,
-          refreshCopcHud
-        );
-        tileManager = copcManager;
-        scene.add(copcManager.group);
-        copcManager.update(controls.target, camera.position);
+        void startCopcStreaming(metadata.originX, metadata.originY, true);
       };
+    }
+
+    async function startCopcStreaming(
+      originX: number,
+      originY: number,
+      keepSingleUntilLoaded: boolean
+    ): Promise<void> {
+      if (!pointMaterial) return;
+      const { CopcTileManager: LazyCopcTileManager } = await import('./copcTileManager');
+
+      let copcManager: CopcTileManager | null = null;
+      const refreshCopcHud = (status?: string) => {
+        if (!copcManager || tileManager !== copcManager || !pointMaterial) return;
+        const agg = copcManager.getAggregatedStats();
+
+        if (keepSingleUntilLoaded && agg.loadedTileCount > 0 && singleMesh) {
+          scene.remove(singleMesh);
+          singleMesh.geometry.dispose();
+          singleMesh = null;
+        }
+
+        if (Number.isFinite(copcManager.minY) && Number.isFinite(copcManager.maxY)) {
+          minY = copcManager.minY;
+          maxY = copcManager.maxY;
+          pointMaterial.uniforms.uMinY.value = minY;
+          pointMaterial.uniforms.uMaxY.value = maxY;
+          pointMaterial.uniforms.uMaxHeightFilter.value = Math.ceil(maxY) + 1;
+        }
+
+        if (agg.loadedTileCount > 0) {
+          renderUrbanMetrics(
+            agg.canopyCoverPct,
+            agg.buildingCoverPct,
+            agg.vegCoverPct,
+            agg.maxBuildingHeight
+          );
+          updateSolar(currentHour, currentMonth);
+        }
+
+        statsEl!.textContent = status
+          ? `COPC · ${status} (${agg.loadedTileCount} tuiles)`
+          : `COPC · ${agg.loadedTileCount} tuiles · ${agg.loadedPoints.toLocaleString('fr-FR')} pts · ${(agg.analyzedAreaM2 / 10000).toFixed(1)} ha`;
+      };
+
+      copcManager = new LazyCopcTileManager(
+        originX,
+        originY,
+        baseUrl,
+        pointMaterial,
+        refreshCopcHud
+      );
+      tileManager = copcManager;
+      scene.add(copcManager.group);
+      copcManager.update(controls.target, camera.position);
     }
 
     picker = createPointPicker(
@@ -403,14 +414,8 @@ async function init(): Promise<void> {
         }
 
         // Nettoyage de la scène précédente (multi-tuiles local, COPC ou mono-fichier)
-        if (
-      activateCopcFallbackAtOrigin &&
-      Math.hypot(controls.target.x, controls.target.z) > 60
-    ) {
-      activateCopcFallbackAtOrigin();
-    }
-
-    if (tileManager) {
+        activateCopcFallbackAtOrigin = null;
+        if (tileManager) {
           scene.remove(tileManager.group);
           tileManager.dispose();
           tileManager = null;
@@ -435,41 +440,7 @@ async function init(): Promise<void> {
         camera.position.set(160, 120, 180);
         controls.update();
 
-        const refreshCopcHud = (status?: string) => {
-          if (!(tileManager instanceof CopcTileManager) || !pointMaterial) return;
-          const agg = tileManager.getAggregatedStats();
-
-          if (Number.isFinite(tileManager.minY) && Number.isFinite(tileManager.maxY)) {
-            minY = tileManager.minY;
-            maxY = tileManager.maxY;
-            pointMaterial.uniforms.uMinY.value = minY;
-            pointMaterial.uniforms.uMaxY.value = maxY;
-            pointMaterial.uniforms.uMaxHeightFilter.value = Math.ceil(maxY) + 1;
-          }
-
-          renderUrbanMetrics(
-            agg.canopyCoverPct,
-            agg.buildingCoverPct,
-            agg.vegCoverPct,
-            agg.maxBuildingHeight
-          );
-          updateSolar(currentHour, currentMonth);
-
-          statsEl.textContent = status
-            ? `COPC · ${status} (${agg.loadedTileCount} tuiles)`
-            : `COPC · ${agg.loadedTileCount} tuiles · ${agg.loadedPoints.toLocaleString('fr-FR')} pts · ${(agg.analyzedAreaM2 / 10000).toFixed(1)} ha`;
-        };
-
-        const copcManager = new CopcTileManager(
-          candidate.x,
-          candidate.y,
-          baseUrl,
-          pointMaterial,
-          refreshCopcHud
-        );
-        tileManager = copcManager;
-        scene.add(copcManager.group);
-        copcManager.update(controls.target, camera.position);
+        await startCopcStreaming(candidate.x, candidate.y, false);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         statsEl.textContent = `Erreur COPC : ${msg}`;
