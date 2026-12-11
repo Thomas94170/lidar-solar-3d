@@ -408,22 +408,14 @@ async function init(): Promise<void> {
       minimap = createMinimap(minimapEl, (targetLambertX, targetLambertY) => {
         const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
         const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
-        const curLambertX = sceneOriginX + controls.target.x + offsetX;
-        const curLambertY = sceneOriginY - (controls.target.z + offsetZ);
-        const dx = targetLambertX - curLambertX;
-        const dz = -(targetLambertY - curLambertY);
+        const targetLocalX = targetLambertX - sceneOriginX - offsetX;
+        const targetLocalZ = -(targetLambertY - sceneOriginY) - offsetZ;
+        const camOffset = camera.position.clone().sub(controls.target);
 
+        const targetLook = new THREE.Vector3(targetLocalX, controls.target.y, targetLocalZ);
         cameraTransition = {
-          targetPos: new THREE.Vector3(
-            camera.position.x + dx,
-            camera.position.y,
-            camera.position.z + dz
-          ),
-          targetLook: new THREE.Vector3(
-            controls.target.x + dx,
-            controls.target.y,
-            controls.target.z + dz
-          ),
+          targetPos: targetLook.clone().add(camOffset),
+          targetLook,
         };
       });
     }
@@ -564,11 +556,16 @@ async function init(): Promise<void> {
   window.addEventListener('resize', onResize);
 
   let rafId = 0;
+  let lastTargetX = controls.target.x;
+  let lastTargetZ = controls.target.z;
+  let lastCamMoveAt = 0;
+  const TILE_LOAD_SETTLE_MS = 350;
+
   const animate = () => {
     rafId = requestAnimationFrame(animate);
     if (cameraTransition) {
-      camera.position.lerp(cameraTransition.targetPos, 0.1);
-      controls.target.lerp(cameraTransition.targetLook, 0.1);
+      camera.position.lerp(cameraTransition.targetPos, 0.14);
+      controls.target.lerp(cameraTransition.targetLook, 0.14);
       if (
         camera.position.distanceTo(cameraTransition.targetPos) < 0.25 &&
         controls.target.distanceTo(cameraTransition.targetLook) < 0.25
@@ -581,6 +578,19 @@ async function init(): Promise<void> {
     controls.update();
 
     if (
+      Math.hypot(controls.target.x - lastTargetX, controls.target.z - lastTargetZ) > 1.0 ||
+      cameraTransition !== null
+    ) {
+      lastTargetX = controls.target.x;
+      lastTargetZ = controls.target.z;
+      lastCamMoveAt = performance.now();
+    }
+
+    const isSettled =
+      cameraTransition === null && performance.now() - lastCamMoveAt >= TILE_LOAD_SETTLE_MS;
+
+    if (
+      isSettled &&
       activateCopcFallbackAtOrigin &&
       Math.hypot(controls.target.x, controls.target.z) > 25
     ) {
@@ -588,11 +598,24 @@ async function init(): Promise<void> {
     }
 
     if (tileManager) {
-      tileManager.update(controls.target, camera.position, (dx, dz) => {
-        grid.position.x -= dx;
-        grid.position.z -= dz;
-        picker?.shiftMarker(dx, dz);
-      });
+      tileManager.update(
+        controls.target,
+        camera.position,
+        (dx, dz) => {
+          grid.position.x -= dx;
+          grid.position.z -= dz;
+          picker?.shiftMarker(dx, dz);
+          if (cameraTransition) {
+            cameraTransition.targetPos.x -= dx;
+            cameraTransition.targetPos.z -= dz;
+            cameraTransition.targetLook.x -= dx;
+            cameraTransition.targetLook.z -= dz;
+          }
+          lastTargetX -= dx;
+          lastTargetZ -= dz;
+        },
+        !isSettled
+      );
     }
 
     if (minimap) {

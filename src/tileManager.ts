@@ -89,7 +89,8 @@ export class TileManager {
   update(
     controlsTarget: THREE.Vector3,
     cameraPosition: THREE.Vector3,
-    onOriginShift?: (dx: number, dz: number) => void
+    onOriginShift?: (dx: number, dz: number) => void,
+    skipLoad = false
   ): void {
     if (this.disposed) return;
 
@@ -139,6 +140,8 @@ export class TileManager {
     if (unloadedAny) {
       this.onTilesChanged();
     }
+
+    if (skipLoad) return;
 
     // 4. Chargement du voisinage 3x3
     for (let dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {

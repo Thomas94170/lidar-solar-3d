@@ -66,7 +66,8 @@ export class CopcTileManager {
   update(
     controlsTarget: THREE.Vector3,
     cameraPosition: THREE.Vector3,
-    onOriginShift?: (dx: number, dz: number) => void
+    onOriginShift?: (dx: number, dz: number) => void,
+    skipLoad = false
   ): void {
     if (this.disposed) return;
 
@@ -110,6 +111,17 @@ export class CopcTileManager {
     if (unloadedAny) {
       this.onTilesChanged();
     }
+
+    // Purge la file d'attente des tuiles qui ne sont plus dans le rayon 3x3 actuel
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const q = this.queue[i];
+      if (Math.max(Math.abs(q.ix - cx), Math.abs(q.iz - cz)) > LOAD_RADIUS) {
+        this.pendingKeys.delete(`${q.ix}_${q.iz}`);
+        this.queue.splice(i, 1);
+      }
+    }
+
+    if (skipLoad) return;
 
     // Ajoute les tuiles manquantes dans le rayon 3x3 (triées du centre vers l'extérieur)
     const candidates: Array<{ ix: number; iz: number; dist: number }> = [];

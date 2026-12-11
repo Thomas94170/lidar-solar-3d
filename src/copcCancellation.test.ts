@@ -84,4 +84,18 @@ describe('AbortSignal cancellation for COPC streaming', () => {
     expect(manager.group.children).toHaveLength(0);
     material.dispose();
   });
+
+  it('defers tile loading while skipLoad is true', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const material = new THREE.ShaderMaterial();
+    const manager = new CopcTileManager(652000, 6862000, '/', material, vi.fn());
+
+    manager.update(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 100, 100), undefined, true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    manager.dispose();
+    material.dispose();
+  });
 });
