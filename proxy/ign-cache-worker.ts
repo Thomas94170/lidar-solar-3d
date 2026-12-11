@@ -105,7 +105,7 @@ async function handleAiReport(request: Request, env: WorkerEnv): Promise<Respons
 
   const userText = `Analyse cette zone urbaine issue du LiDAR HD IGN :\n${JSON.stringify(metricsSummary, null, 2)}`;
 
-  const model = imageBase64 ? GROQ_VISION_MODEL : GROQ_TEXT_MODEL;
+  let model = imageBase64 ? GROQ_VISION_MODEL : GROQ_TEXT_MODEL;
   const userContent = imageBase64
     ? [
         { type: 'text', text: userText },
@@ -113,28 +113,38 @@ async function handleAiReport(request: Request, env: WorkerEnv): Promise<Respons
       ]
     : userText;
 
-  const groqRes = await fetch(GROQ_CHAT_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.GROQ_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.3,
-      max_tokens: 900,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userContent },
-      ],
-    }),
-  });
+  const callGroq = (targetModel: string, content: unknown) =>
+    fetch(GROQ_CHAT_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        temperature: 0.3,
+        max_tokens: 900,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content },
+        ],
+      }),
+    });
+
+  let groqRes = await callGroq(model, userContent);
+
+  // Fallback automatique vers le modèle texte si le modèle vision est indisponible (404/400)
+  if ((groqRes.status === 404 || groqRes.status === 400) && model !== GROQ_TEXT_MODEL) {
+    model = GROQ_TEXT_MODEL;
+    groqRes = await callGroq(model, userText);
+  }
 
   if (groqRes.status === 429) {
     return new Response('Too Many Requests', { status: 429, headers: CORS_HEADERS });
   }
   if (!groqRes.ok) {
-    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status})` }, 502);
+    const detail = await groqRes.text().catch(() => '');
+    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status}) ${detail}` }, 502);
   }
 
   const data = (await groqRes.json()) as {
