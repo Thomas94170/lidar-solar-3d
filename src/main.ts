@@ -40,6 +40,7 @@ async function init(): Promise<void> {
   const suggestionsEl = document.getElementById('address-suggestions') as HTMLUListElement | null;
   const shareBtn = document.getElementById('share-btn') as HTMLButtonElement | null;
   const saveViewBtn = document.getElementById('save-view-btn') as HTMLButtonElement | null;
+  const captureBtn = document.getElementById('capture-btn') as HTMLButtonElement | null;
   const savedViewsEl = document.getElementById('saved-views') as HTMLDivElement | null;
   if (
     !container ||
@@ -55,6 +56,7 @@ async function init(): Promise<void> {
     !suggestionsEl ||
     !shareBtn ||
     !saveViewBtn ||
+    !captureBtn ||
     !savedViewsEl
   ) {
     return;
@@ -593,6 +595,21 @@ async function init(): Promise<void> {
       window.setTimeout(() => {
         shareBtn.textContent = 'Partager le lien';
       }, 1800);
+    });
+
+    captureBtn.addEventListener('click', () => {
+      renderer.render(scene, camera);
+      const dataUrl = renderer.domElement.toDataURL('image/png');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `lidar-solar-${stamp}.png`;
+      link.click();
+
+      captureBtn.textContent = 'PNG exporté !';
+      window.setTimeout(() => {
+        captureBtn.textContent = 'Capture PNG';
+      }, 1500);
     });
 
     // Navigation par adresse (Géocodage IGN + WFS + streaming COPC continu par tuiles 200m)

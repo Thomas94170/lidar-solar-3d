@@ -93,4 +93,46 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     const suggestion = page.locator('#address-suggestions li').first();
     await expect(suggestion).toContainText('10 Rue de Rivoli 75004 Paris', { timeout: 5_000 });
   });
+
+  test('sauvegarde/supprime une zone et exporte une capture PNG sans erreur', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+
+    await page.goto('/');
+    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+
+    // Sauvegarde de la vue courante
+    await page.locator('#save-view-btn').click();
+    const savedItem = page.locator('#saved-views .saved-view-item').first();
+    await expect(savedItem).toBeVisible();
+
+    // Capture PNG -> déclenche un téléchargement .png
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#capture-btn').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^lidar-solar-.*\.png$/);
+
+    // Suppression de la vue sauvegardée
+    await savedItem.locator('.saved-view-del').click();
+    await expect(page.locator('#saved-views')).toBeHidden();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('restaure le mode solaire et le label depuis un deep-link URL', async ({ page }) => {
+    await page.route('https://data.geopf.fr/wfs/ows**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ type: 'FeatureCollection', features: [] }),
+      })
+    );
+
+    await page.goto('/?x=653070.41&y=6861908.04&hour=15&month=9&mode=solar&label=TestRivoli');
+    await expect(page.locator('#address-input')).toHaveValue('TestRivoli');
+    await expect(page.locator('#legend')).toContainText('Irradiance toiture');
+  });
 });
