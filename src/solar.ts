@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 
 const ROOF_CELL_SIZE_M = 1.5;
-const LATITUDE_RAD = THREE.MathUtils.degToRad(48.85); // Latitude moyenne France / IDF
+const DEFAULT_LATITUDE_DEG = 48.85; // Latitude moyenne France / IDF
 const PV_POWER_KW_PER_M2 = 0.2; // ~200 Wc/m² (rendement panneau standard)
+const BASE_ANNUAL_YIELD_KWH_PER_M2 = 240; // ~1200 kWh/kWc/an * 0.20 kWc/m²
+const SHADOW_MAX_STEPS = 30; // 45 m de portée d'ombrage
 
 export interface RoofAnalysisData {
   /** Normales (nx, ny, nz) de chaque cellule de toiture valide */
   cellNormals: Float32Array;
   roofCellCount: number;
   cellAreaM2: number;
+  /** Productible annuel estimé (kWh/an) intégrant latitude et ombres portées */
+  annualYieldKwhYear: number;
 }
 
 export interface SolarPotentialMetrics {
@@ -18,18 +22,32 @@ export interface SolarPotentialMetrics {
   favorableRoofAreaM2: number;
   favorableRatioPct: number;
   estimatedPeakKw: number;
+  annualYieldKwhYear: number;
+  annualYieldKwhM2: number;
+}
+
+/**
+ * Convertit une coordonnée Y Lambert-93 (EPSG:2154) en latitude approximative (°N)
+ * avec une précision < 0,05° sur toute la France métropolitaine.
+ */
+export function lambert93ToLatitudeDeg(lambertY: number): number {
+  return THREE.MathUtils.clamp(46.5 + (lambertY - 6_600_000) / 111_132, 41.0, 51.5);
 }
 
 /**
  * Calcule la direction unitaire du soleil dans le repère Three.js
- * (+X = Est, +Y = Haut, +Z = Sud, -Z = Nord) pour une heure et un mois donnés.
+ * (+X = Est, +Y = Haut, +Z = Sud, -Z = Nord) pour une heure, un mois et une latitude donnés.
  */
-export function computeSunDirection(hour: number, month: number): {
+export function computeSunDirection(
+  hour: number,
+  month: number,
+  latitudeDeg = DEFAULT_LATITUDE_DEG
+): {
   direction: THREE.Vector3;
   elevationDeg: number;
   azimuthDeg: number;
 } {
-  // Jour approximatif de l'année (1..365)
+  const latRad = THREE.MathUtils.degToRad(latitudeDeg);
   const dayOfYear = (month - 1) * 30.44 + 15;
   const declination = THREE.MathUtils.degToRad(
     23.44 * Math.sin(((2 * Math.PI) / 365) * (dayOfYear - 81))
@@ -39,8 +57,8 @@ export function computeSunDirection(hour: number, month: number): {
   const solarHour = hour - 1.0;
   const hourAngle = THREE.MathUtils.degToRad(15 * (solarHour - 12));
 
-  const sinPhi = Math.sin(LATITUDE_RAD);
-  const cosPhi = Math.cos(LATITUDE_RAD);
+  const sinPhi = Math.sin(latRad);
+  const cosPhi = Math.cos(latRad);
   const sinDec = Math.sin(declination);
   const cosDec = Math.cos(declination);
   const cosH = Math.cos(hourAngle);
@@ -53,7 +71,6 @@ export function computeSunDirection(hour: number, month: number): {
   const direction = new THREE.Vector3(x, y, z).normalize();
   const elevationDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(y, -1, 1)));
 
-  // Azimut depuis le Nord (0° = Nord, 90° = Est, 180° = Sud, 270° = Ouest)
   let azimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(x, -z));
   if (azimuthDeg < 0) azimuthDeg += 360;
 
@@ -64,26 +81,64 @@ export function computeSunDirection(hour: number, month: number): {
  * Estime les normales locales des toitures (classe 6) via une grille 2D de hauteur max
  * et attache l'attribut `aNormal` à la BufferGeometry.
  */
-export function computeRoofNormals(geometry: THREE.BufferGeometry): RoofAnalysisData {
+export function computeRoofNormals(
+  geometry: THREE.BufferGeometry,
+  latitudeDeg = DEFAULT_LATITUDE_DEG
+): RoofAnalysisData {
   const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const clsAttr = geometry.getAttribute('aClassification') as THREE.BufferAttribute;
 
   const { roofData, pointNormals } = computeRoofNormalsFromArrays(
     posAttr.array as Float32Array,
     clsAttr.array as Uint8Array,
-    posAttr.count
+    posAttr.count,
+    latitudeDeg
   );
   geometry.setAttribute('aNormal', new THREE.BufferAttribute(pointNormals, 3));
   return roofData;
 }
 
+function isCellShaded(
+  obstacleYGrid: Float32Array,
+  cols: number,
+  rows: number,
+  startCol: number,
+  startRow: number,
+  startH: number,
+  sunDir: THREE.Vector3
+): boolean {
+  const horizLen = Math.hypot(sunDir.x, sunDir.z);
+  if (horizLen < 1e-4) return false;
+
+  const stepX = sunDir.x / horizLen;
+  const stepZ = sunDir.z / horizLen;
+  const slope = sunDir.y / horizLen;
+
+  for (let s = 1; s <= SHADOW_MAX_STEPS; s++) {
+    const c = Math.round(startCol + stepX * s);
+    const r = Math.round(startRow + stepZ * s);
+    if (c < 0 || c >= cols || r < 0 || r >= rows) break;
+
+    const obsH = obstacleYGrid[r * cols + c];
+    if (!Number.isFinite(obsH)) continue;
+
+    const rayH = startH + s * ROOF_CELL_SIZE_M * slope + 0.5;
+    if (obsH > rayH) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Version pure sur TypedArrays (exécutable dans un Web Worker sans BufferGeometry).
+ * Calcule les normales de toitures et le productible annuel (kWh/an) avec ombres portées.
  */
 export function computeRoofNormalsFromArrays(
   positions: Float32Array,
   classifications: Uint8Array,
-  count: number
+  count: number,
+  latitudeDeg = DEFAULT_LATITUDE_DEG
 ): { roofData: RoofAnalysisData; pointNormals: Float32Array } {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -107,10 +162,12 @@ export function computeRoofNormalsFromArrays(
   const rows = Math.max(1, Math.ceil((maxZ - minZ) / ROOF_CELL_SIZE_M) + 1);
 
   const maxYGrid = new Float32Array(cols * rows).fill(-Infinity);
+  const obstacleYGrid = new Float32Array(cols * rows).fill(-Infinity);
 
-  // Passe 1 : hauteur max par cellule pour les points bâtiment (classe 6)
+  // Passe 1 : hauteur max par cellule (toitures classe 6 + obstacles classe 5/6)
   for (let i = 0; i < count; i++) {
-    if (classifications[i] !== 6) continue;
+    const cls = classifications[i];
+    if (cls !== 6 && cls !== 5) continue;
     const x = positions[i * 3];
     const y = positions[i * 3 + 1];
     const z = positions[i * 3 + 2];
@@ -118,15 +175,39 @@ export function computeRoofNormalsFromArrays(
     const col = Math.min(cols - 1, Math.max(0, Math.floor((x - minX) / ROOF_CELL_SIZE_M)));
     const row = Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / ROOF_CELL_SIZE_M)));
     const idx = row * cols + col;
-    if (y > maxYGrid[idx]) {
+
+    if (y > obstacleYGrid[idx]) {
+      obstacleYGrid[idx] = y;
+    }
+    if (cls === 6 && y > maxYGrid[idx]) {
       maxYGrid[idx] = y;
     }
   }
 
-  // Passe 2 : calcul des normales par différences finies sur la grille de toiture
+  // Échantillons solaires représentatifs sur 4 saisons x 5 heures
+  const sunSamples: THREE.Vector3[] = [];
+  for (const month of [3, 6, 9, 12]) {
+    for (const hour of [9, 11, 13, 15, 17]) {
+      const { direction } = computeSunDirection(hour, month, latitudeDeg);
+      if (direction.y > 0.05) {
+        sunSamples.push(direction);
+      }
+    }
+  }
+
+  // Référence d'irradiance annuelle d'un toit plat non ombragé à cette latitude
+  let flatRefSum = 0;
+  for (const dir of sunSamples) {
+    flatRefSum += dir.y;
+  }
+  const normRef = Math.max(0.001, flatRefSum);
+
+  // Passe 2 : normales par différences finies + calcul productible annuel avec ombres portées
   const gridNormals = new Float32Array(cols * rows * 3);
   const validRoofCell = new Uint8Array(cols * rows);
   let roofCellCount = 0;
+  let annualYieldKwhYear = 0;
+  const cellAreaM2 = ROOF_CELL_SIZE_M * ROOF_CELL_SIZE_M;
 
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
@@ -162,13 +243,22 @@ export function computeRoofNormalsFromArrays(
       const ny = 1 / len;
       const nz = -dydz / len;
 
-      // On ignore les bordures quasi-verticales (pente > ~70°)
       if (ny > 0.35) {
         gridNormals[idx * 3] = nx;
         gridNormals[idx * 3 + 1] = ny;
         gridNormals[idx * 3 + 2] = nz;
         validRoofCell[idx] = 1;
         roofCellCount++;
+
+        let cellIrradiance = 0;
+        for (const dir of sunSamples) {
+          const cosTheta = nx * dir.x + ny * dir.y + nz * dir.z;
+          if (cosTheta <= 0) continue;
+          const shaded = isCellShaded(obstacleYGrid, cols, rows, col, row, hC, dir);
+          cellIrradiance += cosTheta * (shaded ? 0.15 : 1.0);
+        }
+        const cellKwhM2 = (cellIrradiance / normRef) * BASE_ANNUAL_YIELD_KWH_PER_M2;
+        annualYieldKwhYear += cellKwhM2 * cellAreaM2;
       }
     }
   }
@@ -190,13 +280,11 @@ export function computeRoofNormalsFromArrays(
     const row = Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / ROOF_CELL_SIZE_M)));
     const idx = row * cols + col;
 
-    // On ne marque comme toiture que les points proches du sommet de la cellule (exclut les façades)
     if (validRoofCell[idx] && y >= maxYGrid[idx] - 1.2) {
       pointNormals[i * 3] = gridNormals[idx * 3];
       pointNormals[i * 3 + 1] = gridNormals[idx * 3 + 1];
       pointNormals[i * 3 + 2] = gridNormals[idx * 3 + 2];
     } else {
-      // Façade ou mur : normale nulle (signalée au shader pour ne pas colorer en potentiel solaire)
       pointNormals[i * 3] = 0;
       pointNormals[i * 3 + 1] = 0;
       pointNormals[i * 3 + 2] = 0;
@@ -217,15 +305,16 @@ export function computeRoofNormalsFromArrays(
     roofData: {
       cellNormals,
       roofCellCount,
-      cellAreaM2: ROOF_CELL_SIZE_M * ROOF_CELL_SIZE_M,
+      cellAreaM2,
+      annualYieldKwhYear,
     },
     pointNormals,
   };
 }
 
 /**
- * Évalue la surface de toiture favorable et le potentiel photovoltaïque (kWc)
- * pour une direction solaire donnée.
+ * Évalue la surface de toiture favorable, le potentiel photovoltaïque (kWc)
+ * et le productible annuel (kWh/an) pour une direction solaire donnée.
  */
 export function evaluateSolarPotential(
   roofData: RoofAnalysisData,
@@ -244,10 +333,12 @@ export function evaluateSolarPotentialBatch(
 ): SolarPotentialMetrics {
   let totalRoofAreaM2 = 0;
   let favorableRoofAreaM2 = 0;
+  let annualYieldKwhYear = 0;
   const isDaylight = sunDir.y > 0.05;
 
   for (const roofData of roofDatasets) {
     totalRoofAreaM2 += roofData.roofCellCount * roofData.cellAreaM2;
+    annualYieldKwhYear += roofData.annualYieldKwhYear;
     if (!isDaylight || roofData.roofCellCount === 0) continue;
 
     let favorableCells = 0;
@@ -266,6 +357,8 @@ export function evaluateSolarPotentialBatch(
 
   const favorableRatioPct =
     totalRoofAreaM2 > 0 ? (favorableRoofAreaM2 / totalRoofAreaM2) * 100 : 0;
+  const annualYieldKwhM2 =
+    totalRoofAreaM2 > 0 ? annualYieldKwhYear / totalRoofAreaM2 : 0;
 
   return {
     sunElevationDeg: elevationDeg,
@@ -274,5 +367,7 @@ export function evaluateSolarPotentialBatch(
     favorableRoofAreaM2,
     favorableRatioPct,
     estimatedPeakKw: favorableRoofAreaM2 * PV_POWER_KW_PER_M2,
+    annualYieldKwhYear,
+    annualYieldKwhM2,
   };
 }

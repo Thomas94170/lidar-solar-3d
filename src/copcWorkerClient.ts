@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadCopcNeighborhoodRaw } from './copcLoader';
 import type { LidarMetadata } from './lidarLoader';
 import { computeUrbanMetricsFromArrays, type UrbanMetrics } from './metrics';
-import { computeRoofNormalsFromArrays, type RoofAnalysisData } from './solar';
+import { computeRoofNormalsFromArrays, lambert93ToLatitudeDeg, type RoofAnalysisData } from './solar';
 import type { CopcWorkerResponse } from './workers/copcWorker';
 
 export interface ProcessedCopcTile {
@@ -102,10 +102,12 @@ export async function processCopcTileInWorker(
       raw.classifications,
       raw.metadata.pointCount
     );
+    const latitudeDeg = lambert93ToLatitudeDeg(targetY);
     const { roofData, pointNormals } = computeRoofNormalsFromArrays(
       raw.positions,
       raw.classifications,
-      raw.metadata.pointCount
+      raw.metadata.pointCount,
+      latitudeDeg
     );
 
     const geometry = new THREE.BufferGeometry();

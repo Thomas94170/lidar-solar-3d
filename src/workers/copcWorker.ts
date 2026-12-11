@@ -1,7 +1,7 @@
 import { loadCopcNeighborhoodRaw } from '../copcLoader';
 import type { LidarMetadata } from '../lidarLoader';
 import { computeUrbanMetricsFromArrays, type UrbanMetrics } from '../metrics';
-import { computeRoofNormalsFromArrays, type RoofAnalysisData } from '../solar';
+import { computeRoofNormalsFromArrays, lambert93ToLatitudeDeg, type RoofAnalysisData } from '../solar';
 
 export interface CopcWorkerLoadRequest {
   type: 'load';
@@ -72,10 +72,12 @@ self.addEventListener('message', async (event: MessageEvent<CopcWorkerRequest>) 
       raw.classifications,
       raw.metadata.pointCount
     );
+    const latitudeDeg = lambert93ToLatitudeDeg(msg.targetY);
     const { roofData, pointNormals } = computeRoofNormalsFromArrays(
       raw.positions,
       raw.classifications,
-      raw.metadata.pointCount
+      raw.metadata.pointCount,
+      latitudeDeg
     );
 
     const response: CopcWorkerResponse = {
