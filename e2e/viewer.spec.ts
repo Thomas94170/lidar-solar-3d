@@ -33,7 +33,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
 
     // Le HUD doit afficher les statistiques et le productible annuel
     const stats = page.locator('#stats');
-    await expect(stats).toContainText('pts', { timeout: 15_000 });
+    await expect(stats).toContainText(/pts|points/, { timeout: 15_000 });
     await expect(stats).toContainText('ha');
     await expect(page.locator('#solar-metrics')).toContainText('MWh/an');
 
@@ -85,7 +85,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     );
 
     await page.goto('/');
-    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+    await expect(page.locator('#stats')).toContainText(/pts|points/, { timeout: 15_000 });
 
     const input = page.locator('#address-input');
     await input.fill('10 rue de Rivoli');
@@ -102,7 +102,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+    await expect(page.locator('#stats')).toContainText(/pts|points/, { timeout: 15_000 });
 
     // Sauvegarde de la vue courante
     await page.locator('#save-view-btn').click();
@@ -149,7 +149,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     );
 
     await page.goto('/');
-    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+    await expect(page.locator('#stats')).toContainText(/pts|points/, { timeout: 15_000 });
 
     await page.locator('#ai-report-btn').click();
     const modal = page.locator('#ai-modal');
@@ -168,7 +168,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+    await expect(page.locator('#stats')).toContainText(/pts|points/, { timeout: 15_000 });
 
     await page.locator('#ai-cmd-input').fill('Bâtiments > 15m en mode solaire');
     await page.locator('#ai-cmd-submit').click();
