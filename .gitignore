@@ -7,7 +7,11 @@ public/tiles/
 *.las
 *.zip
 .DS_Store
+.dev.vars
+.env*
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+test-results/
+playwright-report/

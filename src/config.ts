@@ -36,3 +36,11 @@ export function buildCopcUrl(
   const base = normalizeBase(proxyBaseUrl);
   return base ? `${base}/copc?url=${encodeURIComponent(rawCopcUrl)}` : rawCopcUrl;
 }
+
+export function buildAiEndpointUrl(
+  route: '/ai-report' | '/ai-command',
+  proxyBaseUrl: string | undefined = import.meta.env.VITE_IGN_PROXY_URL
+): string | null {
+  const base = normalizeBase(proxyBaseUrl);
+  return base ? `${base}${route}` : null;
+}

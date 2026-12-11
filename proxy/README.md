@@ -9,6 +9,12 @@ Ce Worker optionnel protège l'application contre les limites de débit (`HTTP 4
 
 ```bash
 npx wrangler deploy proxy/ign-cache-worker.ts --name lidar-solar-ign-proxy
+npx wrangler secret put GROQ_API_KEY --name lidar-solar-ign-proxy
+```
+
+Pour tester en local avec `wrangler dev`, crée un fichier `proxy/.dev.vars` (ignoré par Git) contenant :
+```
+GROQ_API_KEY=gsk_...
 ```
 
 ## Activation côté frontend
