@@ -112,6 +112,28 @@ body,
   background: rgba(56, 189, 248, 0.15);
 }
 
+.hud-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+  pointer-events: auto;
+}
+
+.hud-btn {
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hud-btn:hover {
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+
 #hud #stats {
   font-size: 12px;
   color: #94a3b8;
