@@ -220,3 +220,15 @@ body,
   display: flex;
   justify-content: space-between;
 }
+
+#minimap {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 10;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: crosshair;
+}
