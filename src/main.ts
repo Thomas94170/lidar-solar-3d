@@ -7,6 +7,7 @@ import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
 import { createMinimap, type MinimapController, type TileFootprint } from './minimap';
 import { createPointPicker, type PointPicker } from './picker';
+import { createSavedViewsStore, type SavedViewEntry } from './savedViews';
 import {
   computeRoofNormals,
   computeSunDirection,
@@ -38,6 +39,8 @@ async function init(): Promise<void> {
   const addressSubmit = document.getElementById('address-submit') as HTMLButtonElement | null;
   const suggestionsEl = document.getElementById('address-suggestions') as HTMLUListElement | null;
   const shareBtn = document.getElementById('share-btn') as HTMLButtonElement | null;
+  const saveViewBtn = document.getElementById('save-view-btn') as HTMLButtonElement | null;
+  const savedViewsEl = document.getElementById('saved-views') as HTMLDivElement | null;
   if (
     !container ||
     !statsEl ||
@@ -50,7 +53,9 @@ async function init(): Promise<void> {
     !addressInput ||
     !addressSubmit ||
     !suggestionsEl ||
-    !shareBtn
+    !shareBtn ||
+    !saveViewBtn ||
+    !savedViewsEl
   ) {
     return;
   }
@@ -134,6 +139,8 @@ async function init(): Promise<void> {
   let currentHour = initialUrlState.hour;
   let currentMonth = initialUrlState.month;
   let currentColorMode: ColorModeName = initialUrlState.colorMode;
+  let currentPeakKw = 0;
+  let currentMwhYear = 0;
   let currentLatitudeDeg = 48.85;
   let sceneOriginX = 652000;
   let sceneOriginY = 6862000;
@@ -215,6 +222,8 @@ async function init(): Promise<void> {
       );
 
       const mwhYear = solar.annualYieldKwhYear / 1000;
+      currentPeakKw = solar.estimatedPeakKw;
+      currentMwhYear = mwhYear;
       solarMetricsEl.innerHTML = `
         <div class="metric-card">
           <span class="label">Toiture Favorable</span>
@@ -446,7 +455,7 @@ async function init(): Promise<void> {
       });
     }
 
-    createUI({
+    const gui = createUI({
       material: pointMaterial,
       minY,
       maxY,
@@ -458,6 +467,108 @@ async function init(): Promise<void> {
       onCameraPreset: setCameraPreset,
     });
     updateLegend(currentColorMode);
+
+    const savedViewsStore = createSavedViewsStore();
+
+    const applySavedView = async (entry: SavedViewEntry) => {
+      currentHour = entry.hour;
+      currentMonth = entry.month;
+      currentColorMode = entry.colorMode;
+      pointMaterial!.uniforms.uColorMode.value = colorModeToUniform(entry.colorMode);
+      updateLegend(entry.colorMode);
+      addressInput.value = entry.label;
+
+      // Synchronise les contrôleurs lil-gui avec la vue restaurée
+      for (const ctrl of gui.controllersRecursive()) {
+        if (ctrl.property === 'sunHour') ctrl.setValue(entry.hour);
+        else if (ctrl.property === 'sunMonth') ctrl.setValue(entry.month);
+        else if (ctrl.property === 'colorMode') ctrl.setValue(entry.colorMode);
+      }
+
+      if (tileManager) {
+        scene.remove(tileManager.group);
+        tileManager.dispose();
+        tileManager = null;
+      }
+      if (singleMesh) {
+        scene.remove(singleMesh);
+        singleMesh.geometry.dispose();
+        singleMesh = null;
+      }
+      grid.position.set(0, -0.05, 0);
+      controls.target.set(0, 6, 0);
+      camera.position.set(160, 120, 180);
+      controls.update();
+
+      await startCopcStreaming(entry.x, entry.y, false);
+    };
+
+    const renderSavedViews = () => {
+      const items = savedViewsStore.list();
+      if (items.length === 0) {
+        savedViewsEl.hidden = true;
+        savedViewsEl.innerHTML = '';
+        return;
+      }
+      savedViewsEl.hidden = false;
+      savedViewsEl.innerHTML = items
+        .map(
+          (item) => `
+          <div class="saved-view-item">
+            <button type="button" class="saved-view-link" data-id="${item.id}" title="${item.label}">
+              ${item.label}${item.peakKw ? ` · ${item.peakKw.toFixed(0)} kWc` : ''}
+            </button>
+            <button type="button" class="saved-view-del" data-del="${item.id}" aria-label="Supprimer">×</button>
+          </div>`
+        )
+        .join('');
+    };
+
+    renderSavedViews();
+
+    saveViewBtn.addEventListener('click', () => {
+      const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+      const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+      const x = sceneOriginX + controls.target.x + offsetX;
+      const y = sceneOriginY - (controls.target.z + offsetZ);
+      const label =
+        addressInput.value.trim() || `Zone (${Math.round(x)}, ${Math.round(y)})`;
+
+      savedViewsStore.save({
+        label,
+        x,
+        y,
+        hour: currentHour,
+        month: currentMonth,
+        colorMode: currentColorMode,
+        peakKw: currentPeakKw > 0 ? currentPeakKw : undefined,
+        mwhYear: currentMwhYear > 0 ? currentMwhYear : undefined,
+      });
+      renderSavedViews();
+      saveViewBtn.textContent = 'Sauvegardé !';
+      window.setTimeout(() => {
+        saveViewBtn.textContent = 'Sauvegarder';
+      }, 1500);
+    });
+
+    savedViewsEl.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const delId = target.closest<HTMLElement>('[data-del]')?.dataset.del;
+      if (delId) {
+        savedViewsStore.remove(delId);
+        renderSavedViews();
+        return;
+      }
+      const openId = target.closest<HTMLElement>('[data-id]')?.dataset.id;
+      if (openId) {
+        const entry = savedViewsStore.list().find((item) => item.id === openId);
+        if (entry) {
+          savedViewsStore.save(entry); // Remonte en tête
+          renderSavedViews();
+          void applySavedView(entry);
+        }
+      }
+    });
 
     shareBtn.addEventListener('click', async () => {
       const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
@@ -527,6 +638,15 @@ async function init(): Promise<void> {
         controls.update();
 
         await startCopcStreaming(candidate.x, candidate.y, false);
+        savedViewsStore.save({
+          label: candidate.label,
+          x: candidate.x,
+          y: candidate.y,
+          hour: currentHour,
+          month: currentMonth,
+          colorMode: currentColorMode,
+        });
+        renderSavedViews();
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         statsEl.textContent = `Erreur COPC : ${msg}`;
