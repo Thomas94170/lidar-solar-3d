@@ -253,6 +253,12 @@ export default {
     const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
+      const origStatus = Number(cached.headers.get('X-Original-Status'));
+      if (origStatus === 206) {
+        const headers = new Headers(cached.headers);
+        headers.delete('X-Original-Status');
+        return withCors(new Response(cached.body, { status: 206, headers }));
+      }
       return withCors(cached);
     }
 
@@ -272,7 +278,21 @@ export default {
     );
 
     if (upstreamRes.ok && request.method === 'GET') {
-      await cache.put(cacheKey, response.clone());
+      try {
+        // Cloudflare Cache API refuse le statut 206 : on le stocke en 200 avec X-Original-Status
+        if (upstreamRes.status === 206) {
+          const cacheHeaders = new Headers(response.headers);
+          cacheHeaders.set('X-Original-Status', '206');
+          await cache.put(
+            cacheKey,
+            new Response(response.clone().body, { status: 200, headers: cacheHeaders })
+          );
+        } else {
+          await cache.put(cacheKey, response.clone());
+        }
+      } catch {
+        // Ne jamais faire échouer la requête si le cache refuse la réponse
+      }
     }
 
     return response;
