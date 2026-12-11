@@ -66,4 +66,23 @@ describe('ign-cache-worker security', () => {
     const badRangeRes = await worker.fetch(badRangeReq, {});
     expect(badRangeRes.status).toBe(416);
   });
+
+  it('preserves uppercase WFS query parameters while stripping unknown params', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"features":[]}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new Request(
+      'https://worker.example/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=IGNF_LIDAR-HD_METADONNEE:metadata&OUTPUTFORMAT=application/json&COUNT=1&BBOX=653000,6861000,654000,6862000&evil=1'
+    );
+    const res = await worker.fetch(req, {});
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const calledUrl = String(fetchMock.mock.calls[0][0]);
+    expect(calledUrl).toContain('SERVICE=WFS');
+    expect(calledUrl).toContain('TYPENAMES=IGNF_LIDAR-HD_METADONNEE%3Ametadata');
+    expect(calledUrl).toContain('BBOX=653000%2C6861000%2C654000%2C6862000');
+    expect(calledUrl).not.toContain('evil=');
+
+    vi.unstubAllGlobals();
+  });
 });

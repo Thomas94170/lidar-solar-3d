@@ -34,13 +34,13 @@ const WFS_ALLOWED_PARAMS = new Set([
   'service',
   'version',
   'request',
-  'typeNames',
-  'typeName',
-  'outputFormat',
-  'srsName',
+  'typenames',
+  'typename',
+  'outputformat',
+  'srsname',
   'bbox',
   'count',
-  'maxFeatures',
+  'maxfeatures',
   'cql_filter',
 ]);
 const DEFAULT_ALLOWED_ORIGINS = new Set([
@@ -175,7 +175,7 @@ async function checkAiRateLimit(request: Request): Promise<boolean> {
 function filterSearchParams(source: URLSearchParams, allowed: Set<string>): string {
   const out = new URLSearchParams();
   for (const [key, value] of source.entries()) {
-    if (allowed.has(key)) {
+    if (allowed.has(key.toLowerCase())) {
       out.append(key, value.slice(0, 300));
     }
   }
