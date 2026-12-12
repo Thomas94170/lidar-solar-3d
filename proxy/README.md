@@ -26,3 +26,9 @@ VITE_IGN_PROXY_URL=https://lidar-solar-ign-proxy.<ton-compte>.workers.dev npm ru
 ```
 
 Si `VITE_IGN_PROXY_URL` n'est pas définie, l'application interroge directement `https://data.geopf.fr` comme en développement local.
+
+## Consoles d'administration
+
+- **Dashboard Cloudflare** : [dash.cloudflare.com](https://dash.cloudflare.com) (*Workers & Pages* &rarr; `lidar-solar-ign-proxy`, endpoint : `https://lidar-solar-ign-proxy.lidar-solar-3d.workers.dev`)
+- **Console Groq** : [console.groq.com](https://console.groq.com) (création/rotation de `GROQ_API_KEY`, suivi des quotas)
+- **GitHub Actions (Pages)** : *Settings &rarr; Secrets and variables &rarr; Actions &rarr; Variables* &rarr; `VITE_IGN_PROXY_URL`
