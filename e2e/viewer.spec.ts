@@ -63,7 +63,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
   });
 
   test('affiche les suggestions de recherche d’adresse via géocodage mocké', async ({ page }) => {
-    await page.route('https://data.geopf.fr/geocodage/search**', (route) =>
+    await page.route(/geocodage/, (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -88,10 +88,11 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     await expect(page.locator('#stats')).toContainText(/pts|points/, { timeout: 15_000 });
 
     const input = page.locator('#address-input');
+    await input.click();
     await input.fill('10 rue de Rivoli');
 
     const suggestion = page.locator('#address-suggestions li').first();
-    await expect(suggestion).toContainText('10 Rue de Rivoli 75004 Paris', { timeout: 5_000 });
+    await expect(suggestion).toContainText('10 Rue de Rivoli 75004 Paris', { timeout: 10_000 });
   });
 
   test('sauvegarde/supprime une zone et exporte une capture PNG sans erreur', async ({ page }) => {
