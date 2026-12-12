@@ -101,6 +101,10 @@ Transformer des dalles **IGN LiDAR HD** (`.laz` / `.copc.laz`, coordonnées Lamb
   - **`POST /ai-report`** : génère une note de pré-étude client Markdown (affichée en modale avec copie et impression PDF `@media print`).
   - **`POST /ai-command`** : traduit une phrase en JSON strict (filtrage min/max `uMinHeightFilter` / `uMaxHeightFilter`, classes IGN, mode couleur, soleil, adresse), validé par `sanitizeAiCommand` et accompagné d'un bouton **Reset**. Les demandes hors périmètre retournent `{}`.
   - *Note architecture :* aucun RAG ni base vectorielle n'est nécessaire à ce stade car tout le contexte provient des métriques calculées en direct.
+- **Consoles & Repères d'exploitation** :
+  - **Dashboard Cloudflare** : [dash.cloudflare.com](https://dash.cloudflare.com) &rarr; *Workers & Pages* &rarr; `lidar-solar-ign-proxy` (URL de production : `https://lidar-solar-ign-proxy.lidar-solar-3d.workers.dev`).
+  - **Console Groq** : [console.groq.com](https://console.groq.com) &rarr; gestion des clés API (`GROQ_API_KEY`) et suivi de l'usage/quotas.
+  - **Variables GitHub Actions** : *Settings &rarr; Secrets and variables &rarr; Actions &rarr; Variables* &rarr; `VITE_IGN_PROXY_URL` pointant vers l'URL du Worker pour le build GitHub Pages.
 
 ---
 
