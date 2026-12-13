@@ -114,6 +114,7 @@ body,
 
 .hud-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 8px;
   pointer-events: auto;
@@ -126,6 +127,7 @@ body,
   background: rgba(30, 41, 59, 0.85);
   color: #e2e8f0;
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
