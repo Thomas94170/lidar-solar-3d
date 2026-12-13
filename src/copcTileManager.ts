@@ -43,6 +43,11 @@ export class CopcTileManager {
   private readonly failedKeys = new Set<string>();
   private readonly queue: Array<{ ix: number; iz: number }> = [];
   private readonly abortController = new AbortController();
+  private currentTileAbort: {
+    ix: number;
+    iz: number;
+    controller: AbortController;
+  } | null = null;
   private isProcessingQueue = false;
   private disposed = false;
   private lastCx = 0;
@@ -116,6 +121,16 @@ export class CopcTileManager {
       this.onTilesChanged();
     }
 
+    // Annule immédiatement la tuile en cours de téléchargement si la caméra s'en est éloignée
+    if (
+      this.currentTileAbort &&
+      Math.max(Math.abs(this.currentTileAbort.ix - cx), Math.abs(this.currentTileAbort.iz - cz)) >
+        UNLOAD_RADIUS
+    ) {
+      this.currentTileAbort.controller.abort();
+      this.currentTileAbort = null;
+    }
+
     // Purge la file d'attente des tuiles qui ne sont plus dans le rayon 3x3 actuel
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const q = this.queue[i];
@@ -170,6 +185,10 @@ export class CopcTileManager {
         const targetLambertX = this.originLambertX + centerX;
         const targetLambertY = this.originLambertY - centerZ;
 
+        const tileController = new AbortController();
+        this.currentTileAbort = { ix: next.ix, iz: next.iz, controller: tileController };
+        const tileSignal = AbortSignal.any([this.abortController.signal, tileController.signal]);
+
         try {
           const half = COPC_TILE_SIZE_M * 0.5;
           const tilesInfo = await findIgnCopcTilesInBBox(
@@ -177,7 +196,7 @@ export class CopcTileManager {
             targetLambertY - half,
             targetLambertX + half,
             targetLambertY + half,
-            this.abortController.signal
+            tileSignal
           );
           if (this.disposed) return;
           if (tilesInfo.length === 0) {
@@ -195,7 +214,7 @@ export class CopcTileManager {
               radiusM: half,
               maxPoints: 65_000,
               referenceMinZ: this.referenceMinZ,
-              signal: this.abortController.signal,
+              signal: tileSignal,
               onProgress: (msg) => this.onTilesChanged(`${tileLabel} · ${msg}`),
             }
           );
@@ -240,10 +259,14 @@ export class CopcTileManager {
           this.onTilesChanged();
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') {
-            return;
+            if (this.disposed) return;
+            continue;
           }
           console.error(`Erreur tuile COPC ${key}:`, err);
         } finally {
+          if (this.currentTileAbort?.controller === tileController) {
+            this.currentTileAbort = null;
+          }
           this.pendingKeys.delete(key);
         }
       }

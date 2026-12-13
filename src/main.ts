@@ -1017,7 +1017,7 @@ async function init(): Promise<void> {
   let lastTargetX = controls.target.x;
   let lastTargetZ = controls.target.z;
   let lastCamMoveAt = 0;
-  const TILE_LOAD_SETTLE_MS = 350;
+  const TILE_LOAD_SETTLE_MS = 600;
 
   const animate = () => {
     rafId = requestAnimationFrame(animate);
