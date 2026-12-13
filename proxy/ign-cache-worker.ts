@@ -440,7 +440,7 @@ async function handleAiSql(
   const systemPrompt =
     'Tu es un assistant SQL DuckDB expert en analyse urbaine et solaire LiDAR. ' +
     'Tu traduis la question utilisateur en une requête SELECT (lecture seule) sur la table `grid_cells` dont le schéma exact est : ' +
-    'grid_cells(cell_id VARCHAR, cell_x DOUBLE, cell_y DOUBLE, area_m2 DOUBLE, dominant_class INTEGER, height_m DOUBLE, irradiance DOUBLE, slope_deg DOUBLE, aspect_deg DOUBLE, tile_id VARCHAR). ' +
+    'grid_cells(cell_id VARCHAR, cell_x DOUBLE, cell_y DOUBLE, area_m2 DOUBLE, dominant_class INTEGER, height_m DOUBLE, irradiance DOUBLE, slope_deg DOUBLE, aspect_deg DOUBLE, tile_id VARCHAR, tile_label VARCHAR). ' +
     'Codes dominant_class : 2=Sol, 3=Végétation basse, 4=Végétation moyenne, 5=Végétation haute, 6=Bâtiment/Toit, 9=Eau. ' +
     'irradiance est entre 0.0 et 1.0 (potentiel solaire). aspect_deg : 0=Nord, 90=Est, 180=Sud, 270=Ouest. ' +
     'Retourne UNIQUEMENT un objet JSON strict avec : ' +

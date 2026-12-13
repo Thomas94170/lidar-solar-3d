@@ -13,8 +13,19 @@ export interface PinnedKpiEntry {
   rows: Array<Record<string, string | number | boolean | null>>;
 }
 
+export interface LoadedTileSummary {
+  tileId: string;
+  label: string;
+  cellCount: number;
+}
+
+export interface KpiSyncResult {
+  cellCount: number;
+  tiles: LoadedTileSummary[];
+}
+
 export interface KpiQueryRunner {
-  syncData: () => Promise<number>;
+  syncData: (selectedTileId?: string | null) => Promise<KpiSyncResult>;
   runSql: (sql: string) => Promise<SqlQueryResult>;
   askAi?: (prompt: string) => Promise<AiSqlResponse>;
   generateSummary?: (pinned: PinnedKpiEntry[]) => Promise<string>;
@@ -82,6 +93,8 @@ export function createKpiDrawer(
   let nlPrompt = '';
   let explanationText: string | null = null;
   let cellCount = 0;
+  let availableTiles: LoadedTileSummary[] = [];
+  let selectedTileId: string | null = null;
   let dataDirty = true;
   let sqlOpen = false;
   let isLoading = false;
@@ -305,10 +318,14 @@ export function createKpiDrawer(
     h2.textContent = 'Analyste KPI SQL';
     const sub = document.createElement('p');
     sub.className = 'kpi-muted';
-    sub.textContent =
-      cellCount > 0
-        ? `${cellCount.toLocaleString('fr-FR')} cellules grid_cells (2m × 2m)`
-        : 'Données locales prêtes à la demande';
+    if (cellCount > 0) {
+      const scopeLabel = selectedTileId
+        ? '1 tuile ciblée'
+        : `${Math.max(1, availableTiles.length)} tuile(s)`;
+      sub.textContent = `${scopeLabel} · ${cellCount.toLocaleString('fr-FR')} cellules grid_cells (2m × 2m)`;
+    } else {
+      sub.textContent = 'Données locales prêtes à la demande';
+    }
     titleWrap.append(h2, sub);
 
     const closeBtn = document.createElement('button');
@@ -323,6 +340,41 @@ export function createKpiDrawer(
 
     const body = document.createElement('div');
     body.className = 'kpi-drawer-body';
+
+    if (availableTiles.length > 0) {
+      const scopeRow = document.createElement('div');
+      scopeRow.className = 'kpi-scope-row';
+      const scopeLabel = document.createElement('label');
+      scopeLabel.className = 'kpi-muted';
+      scopeLabel.textContent = 'Périmètre :';
+      const tileSelect = document.createElement('select');
+      tileSelect.className = 'kpi-tile-select';
+      tileSelect.setAttribute('aria-label', 'Filtrer par tuile');
+
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = `Toutes les tuiles chargées (${availableTiles.length})`;
+      tileSelect.appendChild(allOpt);
+
+      for (const tile of availableTiles) {
+        const opt = document.createElement('option');
+        opt.value = tile.tileId;
+        opt.textContent =
+          tile.label !== tile.tileId ? `${tile.label} (${tile.tileId})` : tile.tileId;
+        if (tile.tileId === selectedTileId) {
+          opt.selected = true;
+        }
+        tileSelect.appendChild(opt);
+      }
+
+      tileSelect.addEventListener('change', () => {
+        selectedTileId = tileSelect.value || null;
+        dataDirty = true;
+        void executeSql(currentSql);
+      });
+      scopeRow.append(scopeLabel, tileSelect);
+      body.appendChild(scopeRow);
+    }
 
     if (runner.askAi) {
       const nlForm = document.createElement('form');
@@ -562,7 +614,9 @@ export function createKpiDrawer(
       currentSql = aiRes.sql;
       explanationText = aiRes.explanation || null;
       if (dataDirty) {
-        cellCount = await runner.syncData();
+        const synced = await runner.syncData(selectedTileId);
+        cellCount = synced.cellCount;
+        availableTiles = synced.tiles;
         dataDirty = false;
       }
       lastResult = await runner.runSql(aiRes.sql);
@@ -585,7 +639,9 @@ export function createKpiDrawer(
 
     try {
       if (dataDirty) {
-        cellCount = await runner.syncData();
+        const synced = await runner.syncData(selectedTileId);
+        cellCount = synced.cellCount;
+        availableTiles = synced.tiles;
         dataDirty = false;
       }
       lastResult = await runner.runSql(sql);

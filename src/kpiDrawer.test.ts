@@ -8,7 +8,10 @@ describe('createKpiDrawer', () => {
     const el = document.createElement('aside');
     el.hidden = true;
 
-    const syncData = vi.fn(async () => 120);
+    const syncData = vi.fn(async () => ({
+      cellCount: 120,
+      tiles: [{ tileId: '663500_6860500', label: '12 Rue des Arts', cellCount: 120 }],
+    }));
     const runSql = vi.fn(async (sql: string) => ({
       columns: ['surface_m2'],
       rows: [{ surface_m2: sql.includes('< 0.35') ? 980 : 4820 }],
@@ -52,7 +55,7 @@ describe('createKpiDrawer', () => {
       .mockRejectedValueOnce(new Error('Seules les requêtes SELECT sont autorisées.'));
 
     const drawer = createKpiDrawer(el, {
-      syncData: vi.fn(async () => 50),
+      syncData: vi.fn(async () => ({ cellCount: 50, tiles: [] })),
       runSql,
     });
 
@@ -96,7 +99,7 @@ describe('createKpiDrawer', () => {
     }));
 
     const drawer = createKpiDrawer(el, {
-      syncData: vi.fn(async () => 80),
+      syncData: vi.fn(async () => ({ cellCount: 80, tiles: [] })),
       runSql,
       askAi,
     });
@@ -135,7 +138,7 @@ describe('createKpiDrawer', () => {
     }));
 
     const drawer = createKpiDrawer(el, {
-      syncData: vi.fn(async () => 100),
+      syncData: vi.fn(async () => ({ cellCount: 100, tiles: [] })),
       runSql,
       getLocationLabel: () => '10 rue de Rivoli, Paris',
       getSolarContextLabel: () => '13h · Mois 6',
@@ -179,7 +182,7 @@ describe('createKpiDrawer', () => {
     const clearHighlight = vi.fn();
 
     const drawer = createKpiDrawer(el, {
-      syncData: vi.fn(async () => 100),
+      syncData: vi.fn(async () => ({ cellCount: 100, tiles: [] })),
       runSql: vi.fn(async (sql: string) => ({
         columns: ['surface_m2'],
         rows: [{ surface_m2: 168 }],
@@ -210,6 +213,44 @@ describe('createKpiDrawer', () => {
     )!;
     clearBtn.click();
     expect(clearHighlight).toHaveBeenCalledTimes(1);
+
+    drawer.dispose();
+  });
+
+  it('permet de filtrer le périmètre sur une tuile précise avec son libellé d adresse', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+    const syncData = vi.fn(async (selectedTileId?: string | null) => ({
+      cellCount: selectedTileId ? 40 : 120,
+      tiles: [
+        { tileId: 't1', label: '12 Rue des Arts, Le Perreux', cellCount: 40 },
+        { tileId: 't2', label: '5 Avenue Clemenceau, Le Perreux', cellCount: 80 },
+      ],
+    }));
+
+    const drawer = createKpiDrawer(el, {
+      syncData,
+      runSql: vi.fn(async (sql: string) => ({
+        columns: ['surface_m2'],
+        rows: [{ surface_m2: 160 }],
+        executedSql: sql,
+        durationMs: 1.0,
+      })),
+    });
+
+    drawer.open();
+    await vi.waitFor(() => expect(el.querySelector('.kpi-tile-select')).not.toBeNull());
+
+    const select = el.querySelector('.kpi-tile-select') as HTMLSelectElement;
+    expect(select.textContent).toContain('Toutes les tuiles chargées (2)');
+    expect(select.textContent).toContain('12 Rue des Arts, Le Perreux (t1)');
+
+    select.value = 't1';
+    select.dispatchEvent(new Event('change'));
+
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain('1 tuile ciblée · 40 cellules')
+    );
 
     drawer.dispose();
   });

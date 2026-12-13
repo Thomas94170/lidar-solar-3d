@@ -1,4 +1,5 @@
 import { buildGeocodingUrl, buildWfsUrl } from './config';
+import { lambert93ToWgs84 } from './minimap';
 
 export interface AddressCandidate {
   label: string;
@@ -171,4 +172,45 @@ export async function findIgnCopcTilesInBBox(
 
   wfsBboxCache.set(cacheKey, results);
   return results;
+}
+
+const reverseGeocodeCache = new Map<string, string>();
+
+/**
+ * Géocode inversement une coordonnée Lambert-93 (EPSG:2154) via l'API IGN
+ * pour rattacher un `tile_id` à une adresse / rue lisible (avec cache mémoire).
+ */
+export async function reverseGeocodeLambert93(
+  lambertX: number,
+  lambertY: number,
+  signal?: AbortSignal
+): Promise<string> {
+  const cacheKey = `${Math.round(lambertX / 50) * 50}_${Math.round(lambertY / 50) * 50}`;
+  const cached = reverseGeocodeCache.get(cacheKey);
+  if (cached) return cached;
+
+  const fallback = `L93 (${Math.round(lambertX)}, ${Math.round(lambertY)})`;
+  try {
+    const { lon, lat } = lambert93ToWgs84(lambertX, lambertY);
+    const url = `https://data.geopf.fr/geocodage/reverse?lon=${lon.toFixed(6)}&lat=${lat.toFixed(6)}&limit=1`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) return fallback;
+
+    const data = (await res.json()) as {
+      features?: Array<{
+        properties?: {
+          label?: string;
+          name?: string;
+          city?: string;
+        };
+      }>;
+    };
+    const props = data.features?.[0]?.properties;
+    const label = props?.label || (props?.name && props?.city ? `${props.name}, ${props.city}` : '');
+    const finalLabel = label || fallback;
+    reverseGeocodeCache.set(cacheKey, finalLabel);
+    return finalLabel;
+  } catch {
+    return fallback;
+  }
 }

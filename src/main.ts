@@ -10,7 +10,12 @@ import {
 } from './aiClient';
 import { sanitizeAiCommand } from './aiCommandParser';
 import type { CopcTileManager } from './copcTileManager';
-import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
+import {
+  findIgnCopcTile,
+  reverseGeocodeLambert93,
+  searchFrenchAddress,
+  type AddressCandidate,
+} from './geocoding';
 import { aggregateTileToGridCells, type GridCell } from './gridCells';
 import {
   buildHighlightSqlFromQuery,
@@ -545,40 +550,59 @@ async function init(): Promise<void> {
     }
 
     const kpiEngine = new DuckDbKpiEngine();
-    const collectAllGridCells = (): GridCell[] => {
+    const collectAllGridCells = async (selectedTileId?: string | null) => {
       const sun = computeSunDirection(currentHour, currentMonth, currentLatitudeDeg);
       const meshes = tileManager
         ? tileManager.getPointMeshes()
         : singleMesh
           ? [singleMesh]
           : [];
+
+      const tileInfos = await Promise.all(
+        meshes.map(async (mesh, idx) => {
+          const meta = mesh.userData.tileMetadata as LidarMetadata | undefined;
+          const ox = meta?.originX ?? sceneOriginX;
+          const oy = meta?.originY ?? sceneOriginY;
+          const tileId = meta ? `${Math.round(ox)}_${Math.round(oy)}` : `tile_${idx}`;
+          const label = await reverseGeocodeLambert93(ox, oy);
+          const posAttr = mesh.geometry.getAttribute('position');
+          const clsAttr = mesh.geometry.getAttribute('aClassification');
+          const normAttr = mesh.geometry.getAttribute('aNormal');
+          return { mesh, ox, oy, tileId, label, posAttr, clsAttr, normAttr };
+        })
+      );
+
+      const tilesSummary = tileInfos.map((t) => ({
+        tileId: t.tileId,
+        label: t.label,
+        cellCount: t.posAttr ? Math.round(t.posAttr.count) : 0,
+      }));
+
       const allCells: GridCell[] = [];
-      meshes.forEach((mesh, idx) => {
-        const posAttr = mesh.geometry.getAttribute('position');
-        const clsAttr = mesh.geometry.getAttribute('aClassification');
-        if (!posAttr || !clsAttr) return;
-        const normAttr = mesh.geometry.getAttribute('aNormal');
-        const meta = mesh.userData.tileMetadata as LidarMetadata | undefined;
+      for (const t of tileInfos) {
+        if (selectedTileId && t.tileId !== selectedTileId) continue;
+        if (!t.posAttr || !t.clsAttr) continue;
         const cells = aggregateTileToGridCells({
-          positions: posAttr.array as Float32Array,
-          classifications: clsAttr.array as Uint8Array,
-          normals: normAttr ? (normAttr.array as Float32Array) : undefined,
+          positions: t.posAttr.array as Float32Array,
+          classifications: t.clsAttr.array as Uint8Array,
+          normals: t.normAttr ? (t.normAttr.array as Float32Array) : undefined,
           sunDirection: sun.direction,
-          originLambertX: meta?.originX ?? sceneOriginX,
-          originLambertY: meta?.originY ?? sceneOriginY,
-          tileId: meta ? `${Math.round(meta.originX)}_${Math.round(meta.originY)}` : `tile_${idx}`,
+          originLambertX: t.ox,
+          originLambertY: t.oy,
+          tileId: t.tileId,
+          tileLabel: t.label,
         });
         for (const c of cells) allCells.push(c);
-      });
-      return allCells;
+      }
+      return { cells: allCells, tiles: tilesSummary };
     };
 
     if (kpiDrawerEl && kpiSqlBtn) {
       const kpiDrawer = createKpiDrawer(kpiDrawerEl, {
-        syncData: async () => {
-          const cells = collectAllGridCells();
+        syncData: async (selectedTileId) => {
+          const { cells, tiles } = await collectAllGridCells(selectedTileId);
           await kpiEngine.replaceGridCells(cells);
-          return cells.length;
+          return { cellCount: cells.length, tiles };
         },
         runSql: (sql) => kpiEngine.runSql(sql),
         askAi: (prompt) => requestAiSql(prompt),
