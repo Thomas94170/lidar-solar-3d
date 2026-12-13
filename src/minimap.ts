@@ -89,6 +89,7 @@ export function createMinimap(
   let lastFootprintCount = -1;
   let currentCenterX = 0;
   let currentCenterY = 0;
+  let currentFootprints: TileFootprint[] = [];
   let currentTx = 0;
   let currentTy = 0;
   let currentMetersPerPx = 1;
@@ -103,6 +104,7 @@ export function createMinimap(
 
     currentCenterX = targetX;
     currentCenterY = targetY;
+    currentFootprints = footprints;
     const { lon, lat } = lambert93ToWgs84(targetX, targetY);
     const { tx, ty } = wgs84ToSlippyCoords(lon, lat, MINIMAP_ZOOM);
     currentTx = tx;
@@ -141,7 +143,7 @@ export function createMinimap(
           const img = new Image();
           img.crossOrigin = 'anonymous';
           img.onload = () => {
-            if (!disposed) draw(currentCenterX, currentCenterY, footprints);
+            if (!disposed) draw(currentCenterX, currentCenterY, currentFootprints);
           };
           img.onerror = () => {
             tileCache.set(key, 'error');

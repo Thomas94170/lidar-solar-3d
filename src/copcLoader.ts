@@ -67,9 +67,12 @@ function createRateLimitedGetter(
       }
       lastRequestAt = performance.now();
 
+      const timeoutSignal = AbortSignal.timeout(12_000);
+      const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
       const res = await fetch(buildCopcUrl(url), {
         headers: { Range: `bytes=${begin}-${end - 1}` },
-        signal,
+        signal: reqSignal,
       });
 
       if (res.status === 429 || res.status === 503) {

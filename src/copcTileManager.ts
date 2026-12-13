@@ -240,6 +240,9 @@ export class CopcTileManager {
       }
     } finally {
       this.isProcessingQueue = false;
+      if (!this.disposed) {
+        this.onTilesChanged();
+      }
     }
   }
 
