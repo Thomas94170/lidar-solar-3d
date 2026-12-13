@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+import { createKpiDrawer } from './kpiDrawer';
+import { KPI_TEMPLATES } from './kpiTemplates';
+
+describe('createKpiDrawer', () => {
+  it('exécute le premier template à l ouverture et permet de basculer sur un autre template', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+
+    const syncData = vi.fn(async () => 120);
+    const runSql = vi.fn(async (sql: string) => ({
+      columns: ['surface_m2'],
+      rows: [{ surface_m2: sql.includes('< 0.35') ? 980 : 4820 }],
+      executedSql: sql,
+      durationMs: 4.2,
+    }));
+
+    const drawer = createKpiDrawer(el, { syncData, runSql });
+    drawer.open();
+
+    await vi.waitFor(() => expect(runSql).toHaveBeenCalledTimes(1));
+    expect(el.hidden).toBe(false);
+    expect(el.textContent).toContain((4820).toLocaleString('fr-FR'));
+    expect(el.textContent).toContain('120 cellules');
+
+    // Clic sur le 2e template
+    const secondBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes(KPI_TEMPLATES[1].label)
+    );
+    expect(secondBtn).toBeDefined();
+    secondBtn!.click();
+
+    await vi.waitFor(() => expect(runSql).toHaveBeenCalledTimes(2));
+    expect(el.textContent).toContain('980');
+
+    drawer.dispose();
+  });
+
+  it('permet d afficher et modifier le SQL manuellement puis de ré-exécuter sans planter sur erreur', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+
+    const runSql = vi
+      .fn()
+      .mockResolvedValueOnce({
+        columns: ['surface_m2'],
+        rows: [{ surface_m2: 1500 }],
+        executedSql: 'SELECT 1500 AS surface_m2',
+        durationMs: 2.0,
+      })
+      .mockRejectedValueOnce(new Error('Seules les requêtes SELECT sont autorisées.'));
+
+    const drawer = createKpiDrawer(el, {
+      syncData: vi.fn(async () => 50),
+      runSql,
+    });
+
+    drawer.open();
+    await vi.waitFor(() => expect(runSql).toHaveBeenCalledTimes(1));
+
+    const toggleSqlBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Voir / Éditer le SQL')
+    );
+    toggleSqlBtn!.click();
+
+    const textarea = el.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea).not.toBeNull();
+    textarea.value = 'DROP TABLE grid_cells';
+    textarea.dispatchEvent(new Event('input'));
+
+    const rerunBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ré-exécuter SQL')
+    );
+    rerunBtn!.click();
+
+    await vi.waitFor(() => expect(el.textContent).toContain('Seules les requêtes SELECT'));
+    drawer.dispose();
+  });
+});
