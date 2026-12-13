@@ -117,4 +117,46 @@ describe('createKpiDrawer', () => {
 
     drawer.dispose();
   });
+
+  it('épingle plusieurs KPIs dans l aperçu rapport PDF et déclenche l impression', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+    const onPrint = vi.fn();
+
+    const runSql = vi.fn(async (sql: string) => ({
+      columns: ['surface_m2'],
+      rows: [{ surface_m2: sql.includes('< 0.35') ? 980 : 4820 }],
+      executedSql: sql,
+      durationMs: 2.5,
+    }));
+
+    const drawer = createKpiDrawer(el, {
+      syncData: vi.fn(async () => 100),
+      runSql,
+      getLocationLabel: () => '10 rue de Rivoli, Paris',
+      getSolarContextLabel: () => '13h · Mois 6',
+      captureSnapshot: () => 'data:image/png;base64,abc',
+      onPrint,
+    });
+
+    drawer.open();
+    await vi.waitFor(() => expect(runSql).toHaveBeenCalledTimes(1));
+
+    const pinBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Épingler au rapport')
+    );
+    pinBtn!.click();
+
+    expect(el.textContent).toContain('Scénarios & KPIs épinglés (1)');
+    expect(el.textContent).toContain('10 rue de Rivoli, Paris');
+    expect(el.textContent).toContain('13h · Mois 6');
+
+    const printBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Imprimer / PDF')
+    );
+    printBtn!.click();
+    expect(onPrint).toHaveBeenCalledTimes(1);
+
+    drawer.dispose();
+  });
 });

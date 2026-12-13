@@ -1,11 +1,23 @@
 import type { AiSqlResponse } from './aiClient';
+import { formatSqlResultToCsv, triggerCsvDownload } from './csvExport';
 import type { SqlQueryResult } from './duckdbEngine';
 import { KPI_TEMPLATES, type KpiTemplate } from './kpiTemplates';
+
+export interface PinnedKpiEntry {
+  id: string;
+  title: string;
+  valueLabel: string;
+  note: string;
+}
 
 export interface KpiQueryRunner {
   syncData: () => Promise<number>;
   runSql: (sql: string) => Promise<SqlQueryResult>;
   askAi?: (prompt: string) => Promise<AiSqlResponse>;
+  getLocationLabel?: () => string;
+  getSolarContextLabel?: () => string;
+  captureSnapshot?: () => string | null;
+  onPrint?: () => void;
 }
 
 export interface KpiDrawerController {
@@ -48,6 +60,8 @@ export function createKpiDrawer(
   let isLoading = false;
   let errorMessage: string | null = null;
   let lastResult: SqlQueryResult | null = null;
+  let pinnedKpis: PinnedKpiEntry[] = [];
+  let snapshotDataUrl: string | null = null;
   let disposed = false;
 
   const renderResultArea = (): HTMLElement => {
@@ -127,6 +141,44 @@ export function createKpiDrawer(
 
     const actions = document.createElement('div');
     actions.className = 'kpi-card-actions';
+
+    if (lastResult && lastResult.rows.length > 0) {
+      const csvBtn = document.createElement('button');
+      csvBtn.type = 'button';
+      csvBtn.className = 'hud-btn hud-btn-sky kpi-btn-sm';
+      csvBtn.textContent = 'Export CSV';
+      csvBtn.addEventListener('click', () => {
+        if (!lastResult) return;
+        const csv = formatSqlResultToCsv(lastResult.columns, lastResult.rows);
+        triggerCsvDownload(`kpi-${activeTemplate.id}.csv`, csv);
+      });
+      actions.appendChild(csvBtn);
+
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'hud-btn kpi-btn-sm';
+      pinBtn.textContent = 'Épingler au rapport';
+      pinBtn.addEventListener('click', () => {
+        if (!lastResult) return;
+        const valueStr = formatPrimaryValue(lastResult);
+        const valueLabel = activeTemplate.unit ? `${valueStr} ${activeTemplate.unit}` : valueStr;
+        const solarCtx = runner.getSolarContextLabel?.() ?? '';
+        const noteParts = [solarCtx, `${lastResult.rows.length} ligne(s)`].filter(Boolean);
+        pinnedKpis = [
+          ...pinnedKpis,
+          {
+            id: `${activeTemplate.id}-${Date.now()}`,
+            title: activeTemplate.title,
+            valueLabel,
+            note: noteParts.join(' · '),
+          },
+        ];
+        snapshotDataUrl = runner.captureSnapshot?.() ?? snapshotDataUrl;
+        render();
+      });
+      actions.appendChild(pinBtn);
+    }
+
     const toggleSqlBtn = document.createElement('button');
     toggleSqlBtn.type = 'button';
     toggleSqlBtn.className = 'hud-btn kpi-btn-sm';
@@ -239,6 +291,99 @@ export function createKpiDrawer(
     }
     body.appendChild(chips);
     body.appendChild(renderResultArea());
+
+    // Aperçu Rapport PDF — Pré-étude Solaire (en bas du scroll, comme validé dans la maquette)
+    const pdfPreview = document.createElement('section');
+    pdfPreview.className = 'kpi-pdf-preview';
+    pdfPreview.setAttribute('aria-label', 'Aperçu Rapport PDF');
+
+    const pdfHeader = document.createElement('div');
+    pdfHeader.className = 'kpi-pdf-header';
+
+    const pdfTitleWrap = document.createElement('div');
+    const pdfTitle = document.createElement('h3');
+    pdfTitle.textContent = 'Aperçu Rapport PDF — Pré-étude Solaire';
+    const pdfMeta = document.createElement('p');
+    pdfMeta.className = 'kpi-pdf-meta';
+    pdfMeta.textContent = `${runner.getLocationLabel?.() ?? 'Zone analysée'} · LiDAR HD IGN`;
+    pdfTitleWrap.append(pdfTitle, pdfMeta);
+
+    const printBtn = document.createElement('button');
+    printBtn.type = 'button';
+    printBtn.className = 'hud-btn kpi-btn-primary kpi-btn-sm kpi-no-print';
+    printBtn.textContent = 'Imprimer / PDF';
+    printBtn.addEventListener('click', () => {
+      snapshotDataUrl = runner.captureSnapshot?.() ?? snapshotDataUrl;
+      render();
+      if (runner.onPrint) {
+        runner.onPrint();
+      } else {
+        window.print();
+      }
+    });
+    pdfHeader.append(pdfTitleWrap, printBtn);
+    pdfPreview.appendChild(pdfHeader);
+
+    if (snapshotDataUrl) {
+      const img = document.createElement('img');
+      img.className = 'kpi-pdf-snapshot';
+      img.src = snapshotDataUrl;
+      img.alt = 'Capture 3D de la zone analysée';
+      pdfPreview.appendChild(img);
+    } else {
+      const placeholder = document.createElement('div');
+      placeholder.className = 'kpi-pdf-snapshot-placeholder';
+      placeholder.textContent = 'La capture 3D s’affichera lors de l’épinglage ou de l’impression';
+      pdfPreview.appendChild(placeholder);
+    }
+
+    const pinnedHeading = document.createElement('strong');
+    pinnedHeading.className = 'kpi-pdf-section-title';
+    pinnedHeading.textContent = `Scénarios & KPIs épinglés (${pinnedKpis.length})`;
+    pdfPreview.appendChild(pinnedHeading);
+
+    if (pinnedKpis.length === 0) {
+      const emptyNote = document.createElement('p');
+      emptyNote.className = 'kpi-pdf-meta';
+      emptyNote.textContent =
+        'Clique sur « Épingler au rapport » sur un KPI pour comparer plusieurs scénarios (ex. Été vs Hiver).';
+      pdfPreview.appendChild(emptyNote);
+    } else {
+      for (const item of pinnedKpis) {
+        const itemEl = document.createElement('div');
+        itemEl.className = 'kpi-pdf-item';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'kpi-pdf-item-top';
+        const itemTitle = document.createElement('span');
+        itemTitle.className = 'kpi-pdf-item-title';
+        itemTitle.textContent = item.title;
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'kpi-pdf-remove kpi-no-print';
+        removeBtn.setAttribute('aria-label', `Retirer ${item.title}`);
+        removeBtn.textContent = '×';
+        removeBtn.addEventListener('click', () => {
+          pinnedKpis = pinnedKpis.filter((p) => p.id !== item.id);
+          render();
+        });
+        topRow.append(itemTitle, removeBtn);
+
+        const itemVal = document.createElement('div');
+        itemVal.className = 'kpi-pdf-item-value';
+        itemVal.textContent = item.valueLabel;
+
+        const itemNote = document.createElement('div');
+        itemNote.className = 'kpi-pdf-item-note';
+        itemNote.textContent = item.note;
+
+        itemEl.append(topRow, itemVal, itemNote);
+        pdfPreview.appendChild(itemEl);
+      }
+    }
+
+    body.appendChild(pdfPreview);
     drawerEl.appendChild(body);
   };
 
@@ -297,6 +442,7 @@ export function createKpiDrawer(
   const open = () => {
     if (disposed) return;
     drawerEl.hidden = false;
+    snapshotDataUrl = runner.captureSnapshot?.() ?? snapshotDataUrl;
     if (!lastResult || dataDirty) {
       void executeSql(currentSql);
     } else {

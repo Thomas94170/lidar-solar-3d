@@ -576,6 +576,16 @@ async function init(): Promise<void> {
         },
         runSql: (sql) => kpiEngine.runSql(sql),
         askAi: (prompt) => requestAiSql(prompt),
+        getLocationLabel: () => addressInput.value.trim() || 'Zone LiDAR locale',
+        getSolarContextLabel: () => `${currentHour}h · Mois ${currentMonth}`,
+        captureSnapshot: () => {
+          try {
+            renderer.render(scene, camera);
+            return renderer.domElement.toDataURL('image/png');
+          } catch {
+            return null;
+          }
+        },
       });
       kpiSqlBtn.addEventListener('click', () => {
         kpiDrawer.toggle();
