@@ -114,6 +114,60 @@ describe('createKpiDrawer', () => {
     await vi.waitFor(() => expect(askAi).toHaveBeenCalledWith('Surface toits Sud ?'));
     await vi.waitFor(() => expect(el.textContent).toContain('Toits orientés Sud'));
     expect(el.textContent).toContain((3210).toLocaleString('fr-FR'));
+    // Auto-épinglé dans le rapport + Observations pré-remplies
+    expect(el.textContent).toContain('Scénarios & KPIs épinglés (1)');
+    const notesArea = el.querySelector('.kpi-pdf-notes') as HTMLTextAreaElement;
+    expect(notesArea.value).toContain('Toits orientés Sud');
+
+    drawer.dispose();
+  });
+
+  it('épingle plusieurs KPIs dans l aperçu rapport PDF et déclenche l impression', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+    const onPrint = vi.fn();
+
+    const runSql = vi.fn(async (sql: string) => ({
+      columns: ['surface_m2'],
+      rows: [{ surface_m2: sql.includes('< 0.35') ? 980 : 4820 }],
+      executedSql: sql,
+      durationMs: 2.5,
+    }));
+
+    const drawer = createKpiDrawer(el, {
+      syncData: vi.fn(async () => 100),
+      runSql,
+      getLocationLabel: () => '10 rue de Rivoli, Paris',
+      getSolarContextLabel: () => '13h · Mois 6',
+      captureSnapshot: () => 'data:image/png;base64,abc',
+      onPrint,
+    });
+
+    drawer.open();
+    await vi.waitFor(() => expect(runSql).toHaveBeenCalledTimes(1));
+
+    const pinBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Épingler au rapport')
+    );
+    pinBtn!.click();
+
+    expect(el.textContent).toContain('Scénarios & KPIs épinglés (1)');
+    expect(el.textContent).toContain('10 rue de Rivoli, Paris');
+    expect(el.textContent).toContain('13h · Mois 6');
+    expect(el.querySelector('.kpi-pdf-table')).not.toBeNull();
+
+    const notesArea = el.querySelector('.kpi-pdf-notes') as HTMLTextAreaElement;
+    notesArea.value = 'Toiture favorable à privilégier côté Sud.';
+    notesArea.dispatchEvent(new Event('input'));
+    expect(el.querySelector('.kpi-pdf-notes-print')?.textContent).toBe(
+      'Toiture favorable à privilégier côté Sud.'
+    );
+
+    const printBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Imprimer / PDF')
+    );
+    printBtn!.click();
+    expect(onPrint).toHaveBeenCalledTimes(1);
 
     drawer.dispose();
   });
