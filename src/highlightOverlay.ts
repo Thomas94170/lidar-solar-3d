@@ -71,8 +71,8 @@ export class HighlightOverlay {
     geometry.computeBoundingSphere();
 
     const material = new THREE.PointsMaterial({
-      color: 0xfacc15,
-      size: 3.4,
+      color: 0xa66bff,
+      size: 4.0,
       sizeAttenuation: true,
       transparent: true,
       opacity: 0.95,
