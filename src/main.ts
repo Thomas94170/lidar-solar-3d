@@ -452,7 +452,7 @@ async function init(): Promise<void> {
           singleMesh.geometry.dispose();
           singleMesh = null;
         }
-        if (pendingOldStatic && agg.loadedTileCount > 0) {
+        if (pendingOldStatic && agg.loadedTileCount >= 4) {
           scene.remove(pendingOldStatic.group);
           pendingOldStatic.dispose();
           pendingOldStatic = null;
@@ -1080,7 +1080,10 @@ async function init(): Promise<void> {
       const targetLambertX = sceneOriginX + controls.target.x + offsetX;
       const targetLambertY = sceneOriginY - (controls.target.z + offsetZ);
       const footprints: TileFootprint[] = tileManager
-        ? tileManager.getLoadedTileBounds()
+        ? [
+            ...(pendingOldStatic ? pendingOldStatic.getLoadedTileBounds() : []),
+            ...tileManager.getLoadedTileBounds(),
+          ]
         : singleMesh
           ? [
               {
