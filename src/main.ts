@@ -152,6 +152,7 @@ async function init(): Promise<void> {
 
   let pointMaterial: THREE.ShaderMaterial | null = null;
   let tileManager: TileManager | CopcTileManager | null = null;
+  let pendingOldStatic: TileManager | null = null;
   let singleMesh: THREE.Points | null = null;
   let picker: PointPicker | null = null;
   let minimap: MinimapController | null = null;
@@ -370,30 +371,19 @@ async function init(): Promise<void> {
       refreshTileHud();
 
       // Si l'utilisateur navigue au-delà des tuiles statiques locales, bascule sur le streaming COPC infini
+      let copcFallbackStarted = false;
       activateCopcFallbackAtOrigin = () => {
-        if (!pointMaterial || !(tileManager instanceof TileManager)) return;
+        if (copcFallbackStarted || !pointMaterial || !(tileManager instanceof TileManager)) return;
         if (!tileManager.hasMissingTilesOutsideManifest(controls.target)) return;
+        copcFallbackStarted = true;
         activateCopcFallbackAtOrigin = null;
 
-        const oldStaticManager = tileManager;
-        const dx = controls.target.x;
-        const dz = controls.target.z;
-        const targetLambertX = sceneOriginX + oldStaticManager.floatingOffset.x + dx;
-        const targetLambertY = sceneOriginY - (oldStaticManager.floatingOffset.z + dz);
-
-        controls.target.x = 0;
-        controls.target.z = 0;
-        camera.position.x -= dx;
-        camera.position.z -= dz;
-        grid.position.x -= dx;
-        grid.position.z -= dz;
-        picker?.shiftMarker(dx, dz);
-        oldStaticManager.group.position.x -= dx;
-        oldStaticManager.group.position.z -= dz;
-        lastTargetX = 0;
-        lastTargetZ = 0;
-
-        void startCopcStreaming(targetLambertX, targetLambertY, false, oldStaticManager);
+        void startCopcStreaming(
+          manifest.globalOriginX,
+          manifest.globalOriginY,
+          false,
+          tileManager
+        );
       };
     } catch {
       const { geometry, metadata } = await loadLidarBin(`${baseUrl}sample.bin`);
@@ -442,13 +432,17 @@ async function init(): Promise<void> {
       oldStaticManager: TileManager | null = null
     ): Promise<void> {
       if (!pointMaterial) return;
+      const { CopcTileManager: LazyCopcTileManager } = await import('./copcTileManager');
+      if (!pointMaterial) return;
+
       sceneOriginX = originX;
       sceneOriginY = originY;
       currentLatitudeDeg = lambert93ToLatitudeDeg(originY);
-      const { CopcTileManager: LazyCopcTileManager } = await import('./copcTileManager');
 
       let copcManager: CopcTileManager | null = null;
-      let pendingOldStatic = oldStaticManager;
+      if (oldStaticManager) {
+        pendingOldStatic = oldStaticManager;
+      }
       const refreshCopcHud = (status?: string) => {
         if (!copcManager || tileManager !== copcManager || !pointMaterial) return;
         const agg = copcManager.getAggregatedStats();
@@ -494,6 +488,10 @@ async function init(): Promise<void> {
         pointMaterial,
         refreshCopcHud
       );
+      if (oldStaticManager) {
+        copcManager.floatingOffset.x = oldStaticManager.floatingOffset.x;
+        copcManager.floatingOffset.z = oldStaticManager.floatingOffset.z;
+      }
       tileManager = copcManager;
       scene.add(copcManager.group);
       copcManager.update(controls.target, camera.position);
@@ -1045,12 +1043,10 @@ async function init(): Promise<void> {
     const isSettled =
       cameraTransition === null && performance.now() - lastCamMoveAt >= TILE_LOAD_SETTLE_MS;
 
-    if (
-      isSettled &&
-      activateCopcFallbackAtOrigin &&
-      Math.hypot(controls.target.x, controls.target.z) > 25
-    ) {
-      activateCopcFallbackAtOrigin();
+    if (isSettled && activateCopcFallbackAtOrigin) {
+      if (tileManager || Math.hypot(controls.target.x, controls.target.z) > 25) {
+        activateCopcFallbackAtOrigin();
+      }
     }
 
     if (tileManager) {
@@ -1060,6 +1056,10 @@ async function init(): Promise<void> {
         (dx, dz) => {
           grid.position.x -= dx;
           grid.position.z -= dz;
+          if (pendingOldStatic) {
+            pendingOldStatic.group.position.x -= dx;
+            pendingOldStatic.group.position.z -= dz;
+          }
           picker?.shiftMarker(dx, dz);
           if (cameraTransition) {
             cameraTransition.targetPos.x -= dx;
