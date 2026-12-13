@@ -125,4 +125,50 @@ describe('ign-cache-worker security', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('translates natural language into SQL on /ai-sql', async () => {
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'llama-3.3-70b-versatile' }] }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Toits Sud > 10m',
+                  sql: 'SELECT SUM(area_m2) AS surface_m2 FROM grid_cells WHERE dominant_class = 6 AND height_m > 10',
+                  unit: 'm²',
+                  explanation: 'Somme des surfaces de toitures de plus de 10 m.',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new Request('https://worker.example/ai-sql', {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prompt: 'Surface des toits de plus de 10m' }),
+    });
+
+    const res = await worker.fetch(req, { GROQ_API_KEY: 'test-key' });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { title: string; sql: string; unit: string };
+    expect(json.title).toBe('Toits Sud > 10m');
+    expect(json.sql).toContain('SELECT SUM(area_m2)');
+    expect(json.unit).toBe('m²');
+
+    vi.unstubAllGlobals();
+  });
 });

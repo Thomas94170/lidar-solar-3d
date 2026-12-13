@@ -500,6 +500,27 @@ body,
   gap: 12px;
 }
 
+.kpi-nl-form {
+  display: flex;
+  gap: 6px;
+}
+
+.kpi-nl-input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(2, 6, 23, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 6px;
+  padding: 6px 9px;
+  color: #e2e8f0;
+  font-size: 11px;
+  outline: none;
+}
+
+.kpi-nl-input:focus {
+  border-color: #38bdf8;
+}
+
 .kpi-chips {
   display: flex;
   gap: 6px;

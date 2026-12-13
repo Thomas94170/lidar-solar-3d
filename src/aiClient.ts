@@ -48,8 +48,15 @@ export interface AiRequestOptions {
   proxyBaseUrl?: string;
 }
 
+export interface AiSqlResponse {
+  title: string;
+  sql: string;
+  unit: string;
+  explanation: string;
+}
+
 async function postJson<T>(
-  route: '/ai-report' | '/ai-command',
+  route: '/ai-report' | '/ai-command' | '/ai-sql',
   body: unknown,
   options?: AiRequestOptions
 ): Promise<T> {
@@ -96,4 +103,11 @@ export async function requestAiCommand(
     options
   );
   return data.command ?? {};
+}
+
+export async function requestAiSql(
+  prompt: string,
+  options?: AiRequestOptions
+): Promise<AiSqlResponse> {
+  return postJson<AiSqlResponse>('/ai-sql', { prompt }, options);
 }

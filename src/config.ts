@@ -38,7 +38,7 @@ export function buildCopcUrl(
 }
 
 export function buildAiEndpointUrl(
-  route: '/ai-report' | '/ai-command',
+  route: '/ai-report' | '/ai-command' | '/ai-sql',
   proxyBaseUrl: string | undefined = import.meta.env.VITE_IGN_PROXY_URL
 ): string | null {
   const base = normalizeBase(proxyBaseUrl);

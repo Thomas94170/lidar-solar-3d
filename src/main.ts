@@ -1,7 +1,13 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { requestAiCommand, requestAiReport, type AiReportPayload, type AiSceneCommand } from './aiClient';
+import {
+  requestAiCommand,
+  requestAiReport,
+  requestAiSql,
+  type AiReportPayload,
+  type AiSceneCommand,
+} from './aiClient';
 import { sanitizeAiCommand } from './aiCommandParser';
 import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
@@ -569,6 +575,7 @@ async function init(): Promise<void> {
           return cells.length;
         },
         runSql: (sql) => kpiEngine.runSql(sql),
+        askAi: (prompt) => requestAiSql(prompt),
       });
       kpiSqlBtn.addEventListener('click', () => {
         kpiDrawer.toggle();

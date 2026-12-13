@@ -1,9 +1,11 @@
+import type { AiSqlResponse } from './aiClient';
 import type { SqlQueryResult } from './duckdbEngine';
 import { KPI_TEMPLATES, type KpiTemplate } from './kpiTemplates';
 
 export interface KpiQueryRunner {
   syncData: () => Promise<number>;
   runSql: (sql: string) => Promise<SqlQueryResult>;
+  askAi?: (prompt: string) => Promise<AiSqlResponse>;
 }
 
 export interface KpiDrawerController {
@@ -38,6 +40,8 @@ export function createKpiDrawer(
 ): KpiDrawerController {
   let activeTemplate: KpiTemplate = KPI_TEMPLATES[0];
   let currentSql = activeTemplate.sql;
+  let nlPrompt = '';
+  let explanationText: string | null = null;
   let cellCount = 0;
   let dataDirty = true;
   let sqlOpen = false;
@@ -82,7 +86,9 @@ export function createKpiDrawer(
 
       const metaEl = document.createElement('div');
       metaEl.className = 'kpi-muted';
-      metaEl.textContent = `${lastResult.rows.length} ligne(s) · ${lastResult.durationMs.toFixed(1)} ms`;
+      metaEl.textContent = explanationText
+        ? `${explanationText} · ${lastResult.rows.length} ligne(s) · ${lastResult.durationMs.toFixed(1)} ms`
+        : `${lastResult.rows.length} ligne(s) · ${lastResult.durationMs.toFixed(1)} ms`;
       card.appendChild(metaEl);
 
       if (lastResult.rows.length > 0 && lastResult.columns.length > 0) {
@@ -189,6 +195,33 @@ export function createKpiDrawer(
     const body = document.createElement('div');
     body.className = 'kpi-drawer-body';
 
+    if (runner.askAi) {
+      const nlForm = document.createElement('form');
+      nlForm.className = 'kpi-nl-form';
+      const nlInput = document.createElement('input');
+      nlInput.type = 'text';
+      nlInput.className = 'kpi-nl-input';
+      nlInput.value = nlPrompt;
+      nlInput.placeholder = 'Question KPI (ex: Surface toits > 10m potentiel > 70% ?)';
+      nlInput.setAttribute('aria-label', 'Question KPI en langage naturel');
+      nlInput.addEventListener('input', () => {
+        nlPrompt = nlInput.value;
+      });
+      const nlBtn = document.createElement('button');
+      nlBtn.type = 'submit';
+      nlBtn.className = 'hud-btn kpi-btn-primary';
+      nlBtn.textContent = 'SQL';
+      nlBtn.disabled = isLoading;
+      nlForm.append(nlInput, nlBtn);
+      nlForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = nlInput.value.trim();
+        if (!q) return;
+        void askAiForSql(q);
+      });
+      body.appendChild(nlForm);
+    }
+
     const chips = document.createElement('div');
     chips.className = 'kpi-chips';
     for (const tpl of KPI_TEMPLATES) {
@@ -199,6 +232,7 @@ export function createKpiDrawer(
       chip.addEventListener('click', () => {
         activeTemplate = tpl;
         currentSql = tpl.sql;
+        explanationText = null;
         void executeSql(currentSql);
       });
       chips.appendChild(chip);
@@ -206,6 +240,37 @@ export function createKpiDrawer(
     body.appendChild(chips);
     body.appendChild(renderResultArea());
     drawerEl.appendChild(body);
+  };
+
+  const askAiForSql = async (prompt: string) => {
+    if (disposed || !runner.askAi) return;
+    isLoading = true;
+    errorMessage = null;
+    render();
+
+    try {
+      const aiRes = await runner.askAi(prompt);
+      activeTemplate = {
+        id: 'ai-custom',
+        label: 'IA SQL',
+        title: aiRes.title || prompt,
+        unit: aiRes.unit || '',
+        sql: aiRes.sql,
+      };
+      currentSql = aiRes.sql;
+      explanationText = aiRes.explanation || null;
+      if (dataDirty) {
+        cellCount = await runner.syncData();
+        dataDirty = false;
+      }
+      lastResult = await runner.runSql(aiRes.sql);
+      currentSql = lastResult.executedSql;
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : String(err);
+    } finally {
+      isLoading = false;
+      render();
+    }
   };
 
   const executeSql = async (sql: string) => {

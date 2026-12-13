@@ -77,4 +77,44 @@ describe('createKpiDrawer', () => {
     await vi.waitFor(() => expect(el.textContent).toContain('Seules les requêtes SELECT'));
     drawer.dispose();
   });
+
+  it('traduit une question en langage naturel via askAi et exécute le SQL généré', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+
+    const askAi = vi.fn(async () => ({
+      title: 'Toits orientés Sud',
+      sql: 'SELECT 3210 AS surface_m2',
+      unit: 'm²',
+      explanation: 'Toitures orientées plein Sud.',
+    }));
+    const runSql = vi.fn(async (sql: string) => ({
+      columns: ['surface_m2'],
+      rows: [{ surface_m2: sql.includes('3210') ? 3210 : 4820 }],
+      executedSql: sql,
+      durationMs: 3.1,
+    }));
+
+    const drawer = createKpiDrawer(el, {
+      syncData: vi.fn(async () => 80),
+      runSql,
+      askAi,
+    });
+
+    drawer.open();
+    await vi.waitFor(() => expect(runSql).toHaveBeenCalledTimes(1));
+
+    const input = el.querySelector('.kpi-nl-input') as HTMLInputElement;
+    input.value = 'Surface toits Sud ?';
+    input.dispatchEvent(new Event('input'));
+
+    const form = el.querySelector('.kpi-nl-form') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit'));
+
+    await vi.waitFor(() => expect(askAi).toHaveBeenCalledWith('Surface toits Sud ?'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Toits orientés Sud'));
+    expect(el.textContent).toContain((3210).toLocaleString('fr-FR'));
+
+    drawer.dispose();
+  });
 });

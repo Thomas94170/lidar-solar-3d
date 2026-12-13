@@ -314,6 +314,58 @@ async function handleAiReport(
   return jsonResponse({ report, model }, 200, corsHeaders);
 }
 
+async function callGroqJsonObject(
+  apiKey: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  const model = await resolveGroqTextModel(apiKey);
+  const send = (targetModel: string, withJsonFormat: boolean) =>
+    fetch(GROQ_CHAT_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        temperature: 0,
+        max_tokens: maxTokens,
+        ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+
+  let groqRes = await send(model, true);
+  if (groqRes.status === 400 || groqRes.status === 404) {
+    groqRes = await send(groqRes.status === 404 ? GROQ_TEXT_MODEL : model, false);
+  }
+
+  if (!groqRes.ok) {
+    return { status: groqRes.status, json: {} };
+  }
+
+  const data = (await groqRes.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const rawText = data.choices?.[0]?.message?.content ?? '{}';
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  const rawJson = jsonMatch ? jsonMatch[0] : '{}';
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { status: 200, json: parsed as Record<string, unknown> };
+    }
+  } catch {
+    // Ignore parse error and return empty object
+  }
+  return { status: 200, json: {} };
+}
+
 async function handleAiCommand(
   request: Request,
   env: WorkerEnv,
@@ -349,64 +401,89 @@ async function handleAiCommand(
     'visibleClasses ({ ground, lowVeg, medVeg, highVeg, buildings, water, other } booléens), ' +
     'searchAddress (chaîne si une adresse/ville est demandée).';
 
-  const commandModel = await resolveGroqTextModel(env.GROQ_API_KEY);
-  const callGroqCommand = (model: string, withJsonFormat: boolean) =>
-    fetch(GROQ_CHAT_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.GROQ_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        max_tokens: 300,
-        ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    });
-
-  let groqRes = await callGroqCommand(commandModel, true);
-  if (groqRes.status === 400 || groqRes.status === 404) {
-    groqRes = await callGroqCommand(
-      groqRes.status === 404 ? GROQ_TEXT_MODEL : commandModel,
-      false
-    );
-  }
-
-  if (groqRes.status === 429) {
+  const result = await callGroqJsonObject(env.GROQ_API_KEY, systemPrompt, prompt, 300);
+  if (result.status === 429) {
     return new Response('Too Many Requests', { status: 429, headers: corsHeaders });
   }
-  if (!groqRes.ok) {
-    return jsonResponse({ error: `Erreur Groq (HTTP ${groqRes.status})` }, 502, corsHeaders);
+  if (result.status !== 200) {
+    return jsonResponse({ error: `Erreur Groq (HTTP ${result.status})` }, 502, corsHeaders);
+  }
+  return jsonResponse({ command: result.json }, 200, corsHeaders);
+}
+
+async function handleAiSql(
+  request: Request,
+  env: WorkerEnv,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
+  if (!env.GROQ_API_KEY) {
+    return jsonResponse({ error: 'GROQ_API_KEY non configurée côté Worker.' }, 503, corsHeaders);
+  }
+  if (!(await checkAiRateLimit(request))) {
+    return new Response('Too Many Requests', {
+      status: 429,
+      headers: { ...corsHeaders, 'Retry-After': String(AI_RATE_LIMIT_WINDOW_S) },
+    });
   }
 
-  const data = (await groqRes.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const rawText = data.choices?.[0]?.message?.content ?? '{}';
-  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-  const rawJson = jsonMatch ? jsonMatch[0] : '{}';
-  let command: Record<string, unknown> = {};
+  let body: { prompt?: unknown };
   try {
-    const parsed = JSON.parse(rawJson);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      command = parsed as Record<string, unknown>;
-    }
+    body = (await request.json()) as { prompt?: unknown };
   } catch {
-    command = {};
+    return jsonResponse({ error: 'JSON malformé.' }, 400, corsHeaders);
   }
-  return jsonResponse({ command }, 200, corsHeaders);
+  const prompt = typeof body?.prompt === 'string' ? body.prompt.trim().slice(0, 500) : '';
+  if (!prompt) {
+    return jsonResponse({ error: 'Question KPI vide.' }, 400, corsHeaders);
+  }
+
+  const systemPrompt =
+    'Tu es un assistant SQL DuckDB expert en analyse urbaine et solaire LiDAR. ' +
+    'Tu traduis la question utilisateur en une requête SELECT (lecture seule) sur la table `grid_cells` dont le schéma exact est : ' +
+    'grid_cells(cell_id VARCHAR, cell_x DOUBLE, cell_y DOUBLE, area_m2 DOUBLE, dominant_class INTEGER, height_m DOUBLE, irradiance DOUBLE, slope_deg DOUBLE, aspect_deg DOUBLE, tile_id VARCHAR). ' +
+    'Codes dominant_class : 2=Sol, 3=Végétation basse, 4=Végétation moyenne, 5=Végétation haute, 6=Bâtiment/Toit, 9=Eau. ' +
+    'irradiance est entre 0.0 et 1.0 (potentiel solaire). aspect_deg : 0=Nord, 90=Est, 180=Sud, 270=Ouest. ' +
+    'Retourne UNIQUEMENT un objet JSON strict avec : ' +
+    'title (titre court du KPI en français), sql (requête SELECT DuckDB valide), unit (ex: "m²", "m", "%", "cellules"), explanation (1 phrase courte). ' +
+    'Si la demande est hors sujet ou impossible, retourne {"error":"Hors périmètre LiDAR/solaire."}.';
+
+  const result = await callGroqJsonObject(env.GROQ_API_KEY, systemPrompt, prompt, 450);
+  if (result.status === 429) {
+    return new Response('Too Many Requests', { status: 429, headers: corsHeaders });
+  }
+  if (result.status !== 200) {
+    return jsonResponse({ error: `Erreur Groq (HTTP ${result.status})` }, 502, corsHeaders);
+  }
+
+  if (typeof result.json.error === 'string' && result.json.error) {
+    return jsonResponse({ error: result.json.error }, 400, corsHeaders);
+  }
+
+  const sql = typeof result.json.sql === 'string' ? result.json.sql.trim() : '';
+  if (!sql) {
+    return jsonResponse({ error: 'Aucune requête SQL générée.' }, 422, corsHeaders);
+  }
+
+  return jsonResponse(
+    {
+      title: typeof result.json.title === 'string' ? result.json.title : prompt,
+      sql,
+      unit: typeof result.json.unit === 'string' ? result.json.unit : '',
+      explanation: typeof result.json.explanation === 'string' ? result.json.explanation : '',
+    },
+    200,
+    corsHeaders
+  );
 }
 
 export default {
   async fetch(request: Request, env: WorkerEnv = {}): Promise<Response> {
     const url = new URL(request.url);
     const allowedOrigin = resolveCorsOrigin(request, env);
-    const isAiRoute = url.pathname === '/ai-report' || url.pathname === '/ai-command';
+    const isAiRoute =
+      url.pathname === '/ai-report' ||
+      url.pathname === '/ai-command' ||
+      url.pathname === '/ai-sql';
     const corsHeaders = buildCorsHeaders(allowedOrigin, !isAiRoute);
 
     if (request.method === 'OPTIONS') {
@@ -425,6 +502,9 @@ export default {
     }
     if (request.method === 'POST' && url.pathname === '/ai-command') {
       return handleAiCommand(request, env, corsHeaders);
+    }
+    if (request.method === 'POST' && url.pathname === '/ai-sql') {
+      return handleAiSql(request, env, corsHeaders);
     }
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
