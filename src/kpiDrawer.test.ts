@@ -171,4 +171,46 @@ describe('createKpiDrawer', () => {
 
     drawer.dispose();
   });
+
+  it('surligne et efface les cellules en 3D depuis une requête SQL', async () => {
+    const el = document.createElement('aside');
+    el.hidden = true;
+    const highlightSql = vi.fn(async () => 42);
+    const clearHighlight = vi.fn();
+
+    const drawer = createKpiDrawer(el, {
+      syncData: vi.fn(async () => 100),
+      runSql: vi.fn(async (sql: string) => ({
+        columns: ['surface_m2'],
+        rows: [{ surface_m2: 168 }],
+        executedSql: sql,
+        durationMs: 1.5,
+      })),
+      highlightSql,
+      clearHighlight,
+    });
+
+    drawer.open();
+    await vi.waitFor(() =>
+      expect(
+        Array.from(el.querySelectorAll('button')).some((b) => b.textContent === 'Surligner en 3D')
+      ).toBe(true)
+    );
+
+    const hlBtn = Array.from(el.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Surligner en 3D'
+    )!;
+    hlBtn.click();
+
+    await vi.waitFor(() => expect(highlightSql).toHaveBeenCalledTimes(1));
+    expect(el.textContent).toContain('Effacer 3D (42)');
+
+    const clearBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.startsWith('Effacer 3D')
+    )!;
+    clearBtn.click();
+    expect(clearHighlight).toHaveBeenCalledTimes(1);
+
+    drawer.dispose();
+  });
 });

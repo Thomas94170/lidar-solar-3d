@@ -456,6 +456,12 @@ body,
   color: #7dd3fc;
 }
 
+.hud-btn-amber {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: rgba(250, 204, 21, 0.5);
+  color: #fde047;
+}
+
 .kpi-drawer {
   position: fixed;
   top: 16px;

@@ -12,6 +12,11 @@ import { sanitizeAiCommand } from './aiCommandParser';
 import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
 import { aggregateTileToGridCells, type GridCell } from './gridCells';
+import {
+  buildHighlightSqlFromQuery,
+  HighlightOverlay,
+  type HighlightCellPoint,
+} from './highlightOverlay';
 import { createKpiDrawer } from './kpiDrawer';
 import { DuckDbKpiEngine } from './duckdbEngine';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
@@ -164,6 +169,7 @@ async function init(): Promise<void> {
   let pointMaterial: THREE.ShaderMaterial | null = null;
   let tileManager: TileManager | CopcTileManager | null = null;
   let pendingOldStatic: TileManager | null = null;
+  const highlightOverlay = new HighlightOverlay(scene);
   let singleMesh: THREE.Points | null = null;
   let picker: PointPicker | null = null;
   let minimap: MinimapController | null = null;
@@ -576,6 +582,18 @@ async function init(): Promise<void> {
         },
         runSql: (sql) => kpiEngine.runSql(sql),
         askAi: (prompt) => requestAiSql(prompt),
+        highlightSql: async (executedSql) => {
+          const hlSql = buildHighlightSqlFromQuery(executedSql, 5000);
+          const res = await kpiEngine.runSql(hlSql, 5000);
+          const cells = res.rows as unknown as HighlightCellPoint[];
+          const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+          const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+          return highlightOverlay.setCells(cells, sceneOriginX, sceneOriginY, {
+            x: offsetX,
+            z: offsetZ,
+          });
+        },
+        clearHighlight: () => highlightOverlay.clear(),
         generateSummary: async (pinned) => {
           const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
           const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
@@ -1158,6 +1176,7 @@ async function init(): Promise<void> {
             pendingOldStatic.group.position.x -= dx;
             pendingOldStatic.group.position.z -= dz;
           }
+          highlightOverlay.shift(dx, dz);
           picker?.shiftMarker(dx, dz);
           if (cameraTransition) {
             cameraTransition.targetPos.x -= dx;
@@ -1204,6 +1223,7 @@ async function init(): Promise<void> {
     window.removeEventListener('resize', onResize);
     picker?.dispose();
     minimap?.dispose();
+    highlightOverlay.clear();
     tileManager?.dispose();
     controls.removeEventListener('start', cancelCameraTransition);
     controls.dispose();

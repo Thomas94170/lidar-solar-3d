@@ -18,6 +18,8 @@ export interface KpiQueryRunner {
   runSql: (sql: string) => Promise<SqlQueryResult>;
   askAi?: (prompt: string) => Promise<AiSqlResponse>;
   generateSummary?: (pinned: PinnedKpiEntry[]) => Promise<string>;
+  highlightSql?: (executedSql: string) => Promise<number>;
+  clearHighlight?: () => void;
   getLocationLabel?: () => string;
   getSolarContextLabel?: () => string;
   captureSnapshot?: () => string | null;
@@ -89,6 +91,8 @@ export function createKpiDrawer(
   let reportNotes = '';
   let notesEditedByUser = false;
   let isGeneratingSummary = false;
+  let isHighlighted = false;
+  let highlightedCount = 0;
   let snapshotDataUrl: string | null = null;
   let disposed = false;
 
@@ -202,6 +206,33 @@ export function createKpiDrawer(
     actions.className = 'kpi-card-actions';
 
     if (lastResult && lastResult.rows.length > 0) {
+      if (runner.highlightSql) {
+        const hlBtn = document.createElement('button');
+        hlBtn.type = 'button';
+        hlBtn.className = 'hud-btn hud-btn-amber kpi-btn-sm';
+        hlBtn.textContent = isHighlighted
+          ? `Effacer 3D (${highlightedCount})`
+          : 'Surligner en 3D';
+        hlBtn.addEventListener('click', async () => {
+          if (!lastResult || !runner.highlightSql) return;
+          if (isHighlighted) {
+            runner.clearHighlight?.();
+            isHighlighted = false;
+            highlightedCount = 0;
+            render();
+            return;
+          }
+          try {
+            highlightedCount = await runner.highlightSql(lastResult.executedSql);
+            isHighlighted = highlightedCount > 0;
+          } catch (err) {
+            errorMessage = err instanceof Error ? err.message : String(err);
+          }
+          render();
+        });
+        actions.appendChild(hlBtn);
+      }
+
       const csvBtn = document.createElement('button');
       csvBtn.type = 'button';
       csvBtn.className = 'hud-btn hud-btn-sky kpi-btn-sm';
@@ -581,6 +612,11 @@ export function createKpiDrawer(
 
   const close = () => {
     drawerEl.hidden = true;
+    if (isHighlighted) {
+      runner.clearHighlight?.();
+      isHighlighted = false;
+      highlightedCount = 0;
+    }
   };
 
   const toggle = () => {
@@ -601,6 +637,7 @@ export function createKpiDrawer(
     },
     dispose: () => {
       disposed = true;
+      runner.clearHighlight?.();
       drawerEl.innerHTML = '';
     },
   };
