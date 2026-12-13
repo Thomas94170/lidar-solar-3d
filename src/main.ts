@@ -368,6 +368,33 @@ async function init(): Promise<void> {
       scene.add(tileManager.group);
       tileManager.update(controls.target, camera.position);
       refreshTileHud();
+
+      // Si l'utilisateur navigue au-delà des tuiles statiques locales, bascule sur le streaming COPC infini
+      activateCopcFallbackAtOrigin = () => {
+        if (!pointMaterial || !(tileManager instanceof TileManager)) return;
+        if (!tileManager.hasMissingTilesOutsideManifest(controls.target)) return;
+        activateCopcFallbackAtOrigin = null;
+
+        const oldStaticManager = tileManager;
+        const dx = controls.target.x;
+        const dz = controls.target.z;
+        const targetLambertX = sceneOriginX + oldStaticManager.floatingOffset.x + dx;
+        const targetLambertY = sceneOriginY - (oldStaticManager.floatingOffset.z + dz);
+
+        controls.target.x = 0;
+        controls.target.z = 0;
+        camera.position.x -= dx;
+        camera.position.z -= dz;
+        grid.position.x -= dx;
+        grid.position.z -= dz;
+        picker?.shiftMarker(dx, dz);
+        oldStaticManager.group.position.x -= dx;
+        oldStaticManager.group.position.z -= dz;
+        lastTargetX = 0;
+        lastTargetZ = 0;
+
+        void startCopcStreaming(targetLambertX, targetLambertY, false, oldStaticManager);
+      };
     } catch {
       const { geometry, metadata } = await loadLidarBin(`${baseUrl}sample.bin`);
       sceneOriginX = metadata.originX;
@@ -411,7 +438,8 @@ async function init(): Promise<void> {
     async function startCopcStreaming(
       originX: number,
       originY: number,
-      keepSingleUntilLoaded: boolean
+      keepSingleUntilLoaded: boolean,
+      oldStaticManager: TileManager | null = null
     ): Promise<void> {
       if (!pointMaterial) return;
       sceneOriginX = originX;
@@ -420,6 +448,7 @@ async function init(): Promise<void> {
       const { CopcTileManager: LazyCopcTileManager } = await import('./copcTileManager');
 
       let copcManager: CopcTileManager | null = null;
+      let pendingOldStatic = oldStaticManager;
       const refreshCopcHud = (status?: string) => {
         if (!copcManager || tileManager !== copcManager || !pointMaterial) return;
         const agg = copcManager.getAggregatedStats();
@@ -428,6 +457,11 @@ async function init(): Promise<void> {
           scene.remove(singleMesh);
           singleMesh.geometry.dispose();
           singleMesh = null;
+        }
+        if (pendingOldStatic && agg.loadedTileCount > 0) {
+          scene.remove(pendingOldStatic.group);
+          pendingOldStatic.dispose();
+          pendingOldStatic = null;
         }
 
         if (Number.isFinite(copcManager.minY) && Number.isFinite(copcManager.maxY)) {
