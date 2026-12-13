@@ -25,13 +25,14 @@ WHERE dominant_class = 6
     label: 'Impact ombre (< 35%)',
     title: 'Toitures faiblement exposées (< 35 %)',
     unit: 'm²',
-    sql: `SELECT tile_id,
+    sql: `SELECT tile_label AS secteur,
+       tile_id,
        ROUND(SUM(area_m2), 0) AS surface_m2,
        ROUND(AVG(irradiance) * 100, 1) AS potentiel_pct
 FROM grid_cells
 WHERE dominant_class = 6
   AND irradiance < 0.35
-GROUP BY tile_id
+GROUP BY tile_label, tile_id
 ORDER BY surface_m2 DESC
 LIMIT 10`,
   },

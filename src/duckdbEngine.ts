@@ -57,7 +57,8 @@ async function createWasmBackend(): Promise<DuckDbBackend> {
       irradiance DOUBLE,
       slope_deg DOUBLE,
       aspect_deg DOUBLE,
-      tile_id VARCHAR
+      tile_id VARCHAR,
+      tile_label VARCHAR
     );
   `);
 
@@ -80,7 +81,8 @@ async function createWasmBackend(): Promise<DuckDbBackend> {
           CAST(irradiance AS DOUBLE) AS irradiance,
           CAST(slope_deg AS DOUBLE) AS slope_deg,
           CAST(aspect_deg AS DOUBLE) AS aspect_deg,
-          CAST(tile_id AS VARCHAR) AS tile_id
+          CAST(tile_id AS VARCHAR) AS tile_id,
+          CAST(tile_label AS VARCHAR) AS tile_label
         FROM read_json_auto('grid_cells.json');
       `);
     },

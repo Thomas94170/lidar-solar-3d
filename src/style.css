@@ -506,6 +506,28 @@ body,
   gap: 12px;
 }
 
+.kpi-scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kpi-tile-select {
+  flex: 1;
+  min-width: 0;
+  background: rgba(2, 6, 23, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: #e2e8f0;
+  font-size: 11px;
+  outline: none;
+}
+
+.kpi-tile-select:focus {
+  border-color: #38bdf8;
+}
+
 .kpi-nl-form {
   display: flex;
   gap: 6px;

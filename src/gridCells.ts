@@ -11,6 +11,7 @@ export interface GridCell {
   slope_deg: number;
   aspect_deg: number;
   tile_id: string;
+  tile_label: string;
 }
 
 export interface AggregateGridCellsInput {
@@ -21,6 +22,7 @@ export interface AggregateGridCellsInput {
   originLambertX: number;
   originLambertY: number;
   tileId: string;
+  tileLabel?: string;
   cellSizeM?: number;
 }
 
@@ -51,6 +53,7 @@ export function aggregateTileToGridCells(input: AggregateGridCellsInput): GridCe
     originLambertX,
     originLambertY,
     tileId,
+    tileLabel,
     cellSizeM = DEFAULT_CELL_SIZE_M,
   } = input;
 
@@ -153,6 +156,7 @@ export function aggregateTileToGridCells(input: AggregateGridCellsInput): GridCe
       slope_deg: slopeDeg,
       aspect_deg: aspectDeg,
       tile_id: tileId,
+      tile_label: tileLabel ?? tileId,
     });
   }
 
