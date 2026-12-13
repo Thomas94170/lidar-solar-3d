@@ -150,6 +150,14 @@ describe('createKpiDrawer', () => {
     expect(el.textContent).toContain('Scénarios & KPIs épinglés (1)');
     expect(el.textContent).toContain('10 rue de Rivoli, Paris');
     expect(el.textContent).toContain('13h · Mois 6');
+    expect(el.querySelector('.kpi-pdf-table')).not.toBeNull();
+
+    const notesArea = el.querySelector('.kpi-pdf-notes') as HTMLTextAreaElement;
+    notesArea.value = 'Toiture favorable à privilégier côté Sud.';
+    notesArea.dispatchEvent(new Event('input'));
+    expect(el.querySelector('.kpi-pdf-notes-print')?.textContent).toBe(
+      'Toiture favorable à privilégier côté Sud.'
+    );
 
     const printBtn = Array.from(el.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Imprimer / PDF')

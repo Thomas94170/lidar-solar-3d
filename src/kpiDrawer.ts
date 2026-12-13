@@ -8,6 +8,9 @@ export interface PinnedKpiEntry {
   title: string;
   valueLabel: string;
   note: string;
+  explanation?: string;
+  columns: string[];
+  rows: Array<Record<string, string | number | boolean | null>>;
 }
 
 export interface KpiQueryRunner {
@@ -61,6 +64,7 @@ export function createKpiDrawer(
   let errorMessage: string | null = null;
   let lastResult: SqlQueryResult | null = null;
   let pinnedKpis: PinnedKpiEntry[] = [];
+  let reportNotes = '';
   let snapshotDataUrl: string | null = null;
   let disposed = false;
 
@@ -171,6 +175,9 @@ export function createKpiDrawer(
             title: activeTemplate.title,
             valueLabel,
             note: noteParts.join(' · '),
+            explanation: explanationText ?? undefined,
+            columns: [...lastResult.columns],
+            rows: lastResult.rows.slice(0, 20),
           },
         ];
         snapshotDataUrl = runner.captureSnapshot?.() ?? snapshotDataUrl;
@@ -376,12 +383,64 @@ export function createKpiDrawer(
 
         const itemNote = document.createElement('div');
         itemNote.className = 'kpi-pdf-item-note';
-        itemNote.textContent = item.note;
+        itemNote.textContent = item.explanation
+          ? `${item.explanation} (${item.note})`
+          : item.note;
 
         itemEl.append(topRow, itemVal, itemNote);
+
+        if (item.rows.length > 0 && item.columns.length > 0) {
+          const detailTable = document.createElement('table');
+          detailTable.className = 'kpi-pdf-table';
+          const thead = document.createElement('thead');
+          const hr = document.createElement('tr');
+          for (const col of item.columns) {
+            const th = document.createElement('th');
+            th.textContent = col;
+            hr.appendChild(th);
+          }
+          thead.appendChild(hr);
+          detailTable.appendChild(thead);
+
+          const tbody = document.createElement('tbody');
+          for (const row of item.rows) {
+            const tr = document.createElement('tr');
+            for (const col of item.columns) {
+              const td = document.createElement('td');
+              const v = row[col];
+              td.textContent =
+                typeof v === 'number' ? v.toLocaleString('fr-FR') : v === null ? '—' : String(v);
+              tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+          }
+          detailTable.appendChild(tbody);
+          itemEl.appendChild(detailTable);
+        }
+
         pdfPreview.appendChild(itemEl);
       }
     }
+
+    const notesLabel = document.createElement('strong');
+    notesLabel.className = 'kpi-pdf-section-title';
+    notesLabel.textContent = 'Observations & Conclusions';
+    pdfPreview.appendChild(notesLabel);
+
+    const notesArea = document.createElement('textarea');
+    notesArea.className = 'kpi-pdf-notes kpi-no-print';
+    notesArea.placeholder =
+      'Rédige ici ton analyse détaillée, tes commentaires terrain et tes recommandations…';
+    notesArea.value = reportNotes;
+    notesArea.setAttribute('aria-label', 'Observations et conclusions du rapport');
+    const notesPrintDiv = document.createElement('div');
+    notesPrintDiv.className = 'kpi-pdf-notes-print';
+    notesPrintDiv.textContent = reportNotes || 'Aucune observation saisie.';
+    notesArea.addEventListener('input', () => {
+      reportNotes = notesArea.value;
+      notesPrintDiv.textContent = reportNotes || 'Aucune observation saisie.';
+    });
+    pdfPreview.append(notesArea, notesPrintDiv);
 
     body.appendChild(pdfPreview);
     drawerEl.appendChild(body);
