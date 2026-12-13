@@ -12,6 +12,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
     "copc": "^0.0.9",
     "laz-perf": "^0.0.7",
     "lil-gui": "^0.20.0",
