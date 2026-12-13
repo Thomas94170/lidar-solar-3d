@@ -442,6 +442,10 @@ async function init(): Promise<void> {
       let copcManager: CopcTileManager | null = null;
       if (oldStaticManager) {
         pendingOldStatic = oldStaticManager;
+      } else if (pendingOldStatic) {
+        scene.remove(pendingOldStatic.group);
+        pendingOldStatic.dispose();
+        pendingOldStatic = null;
       }
       const refreshCopcHud = (status?: string) => {
         if (!copcManager || tileManager !== copcManager || !pointMaterial) return;

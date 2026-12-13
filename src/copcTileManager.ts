@@ -45,6 +45,8 @@ export class CopcTileManager {
   private readonly abortController = new AbortController();
   private isProcessingQueue = false;
   private disposed = false;
+  private lastCx = 0;
+  private lastCz = 0;
 
   minY = Infinity;
   maxY = -Infinity;
@@ -97,6 +99,8 @@ export class CopcTileManager {
     const worldZ = controlsTarget.z + this.floatingOffset.z;
     const cx = Math.floor(worldX / COPC_TILE_SIZE_M);
     const cz = Math.floor(worldZ / COPC_TILE_SIZE_M);
+    this.lastCx = cx;
+    this.lastCz = cz;
 
     let unloadedAny = false;
     for (const [key, tile] of this.loadedTiles.entries()) {
@@ -201,6 +205,12 @@ export class CopcTileManager {
             return;
           }
 
+          // Si la caméra s'est déjà éloignée pendant le téléchargement, on jette cette tuile obsolète
+          if (Math.max(Math.abs(next.ix - this.lastCx), Math.abs(next.iz - this.lastCz)) > UNLOAD_RADIUS) {
+            processed.geometry.dispose();
+            continue;
+          }
+
           if (this.referenceMinZ === undefined) {
             this.referenceMinZ = processed.metadata.originZ;
           }
@@ -233,7 +243,6 @@ export class CopcTileManager {
             return;
           }
           console.error(`Erreur tuile COPC ${key}:`, err);
-          this.failedKeys.add(key);
         } finally {
           this.pendingKeys.delete(key);
         }
