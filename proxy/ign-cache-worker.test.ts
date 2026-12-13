@@ -1,8 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from './ign-cache-worker';
 
 describe('ign-cache-worker security', () => {
-  beforeAll(() => {
+  beforeEach(() => {
     const store = new Map<string, Response>();
     vi.stubGlobal('caches', {
       default: {
@@ -82,6 +82,46 @@ describe('ign-cache-worker security', () => {
     expect(calledUrl).toContain('TYPENAMES=IGNF_LIDAR-HD_METADONNEE%3Ametadata');
     expect(calledUrl).toContain('BBOX=653000%2C6861000%2C654000%2C6862000');
     expect(calledUrl).not.toContain('evil=');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('retries /ai-command without response_format when Groq returns HTTP 400', async () => {
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'llama-3.3-70b-versatile' }] }), {
+          status: 200,
+        });
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as { response_format?: unknown };
+      if (parsedBody.response_format) {
+        return new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), {
+          status: 400,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '```json\n{"colorMode":"Potentiel Solaire"}\n```' } }],
+        }),
+        { status: 200 }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new Request('https://worker.example/ai-command', {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prompt: 'mode solaire' }),
+    });
+
+    const res = await worker.fetch(req, { GROQ_API_KEY: 'test-key' });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { command: { colorMode?: string } };
+    expect(json.command).toEqual({ colorMode: 'Potentiel Solaire' });
 
     vi.unstubAllGlobals();
   });

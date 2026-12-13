@@ -350,23 +350,32 @@ async function handleAiCommand(
     'searchAddress (chaîne si une adresse/ville est demandée).';
 
   const commandModel = await resolveGroqTextModel(env.GROQ_API_KEY);
-  const groqRes = await fetch(GROQ_CHAT_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.GROQ_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: commandModel,
-      temperature: 0,
-      max_tokens: 300,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: prompt },
-      ],
-    }),
-  });
+  const callGroqCommand = (model: string, withJsonFormat: boolean) =>
+    fetch(GROQ_CHAT_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 300,
+        ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+
+  let groqRes = await callGroqCommand(commandModel, true);
+  if (groqRes.status === 400 || groqRes.status === 404) {
+    groqRes = await callGroqCommand(
+      groqRes.status === 404 ? GROQ_TEXT_MODEL : commandModel,
+      false
+    );
+  }
 
   if (groqRes.status === 429) {
     return new Response('Too Many Requests', { status: 429, headers: corsHeaders });
@@ -378,7 +387,9 @@ async function handleAiCommand(
   const data = (await groqRes.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
-  const rawJson = data.choices?.[0]?.message?.content ?? '{}';
+  const rawText = data.choices?.[0]?.message?.content ?? '{}';
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  const rawJson = jsonMatch ? jsonMatch[0] : '{}';
   let command: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(rawJson);
