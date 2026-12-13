@@ -155,6 +155,27 @@ export class TileManager {
     }
   }
 
+  /**
+   * Indique si au moins une tuile du voisinage 3x3 autour de `controlsTarget`
+   * sort du manifeste statique (permet de basculer vers le streaming COPC infini).
+   */
+  hasMissingTilesOutsideManifest(controlsTarget: THREE.Vector3): boolean {
+    if (this.disposed) return false;
+    const worldX = controlsTarget.x + this.floatingOffset.x;
+    const worldZ = controlsTarget.z + this.floatingOffset.z;
+    const cx = Math.floor(worldX / this.manifest.tileSize);
+    const cz = Math.floor(worldZ / this.manifest.tileSize);
+
+    for (let dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {
+      for (let dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
+        if (!this.tilesByKey.has(`${cx + dx}_${cz + dz}`)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private async loadTile(key: string, desc: TileDescriptor): Promise<void> {
     this.loadingKeys.add(key);
     try {
