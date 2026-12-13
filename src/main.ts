@@ -576,6 +576,35 @@ async function init(): Promise<void> {
         },
         runSql: (sql) => kpiEngine.runSql(sql),
         askAi: (prompt) => requestAiSql(prompt),
+        generateSummary: async (pinned) => {
+          const offsetX = tileManager ? tileManager.floatingOffset.x : 0;
+          const offsetZ = tileManager ? tileManager.floatingOffset.z : 0;
+          const x = sceneOriginX + controls.target.x + offsetX;
+          const y = sceneOriginY - (controls.target.z + offsetZ);
+          const baseLabel =
+            addressInput.value.trim() || `Zone L93 (${Math.round(x)}, ${Math.round(y)})`;
+          const kpiSummary =
+            pinned.length > 0
+              ? ` | KPIs: ${pinned.map((p) => `${p.title}=${p.valueLabel}`).join('; ')}`
+              : '';
+          const res = await requestAiReport({
+            label: `${baseLabel}${kpiSummary}`.slice(0, 220),
+            latDeg: Number(currentLatitudeDeg.toFixed(2)),
+            x: Number(x.toFixed(2)),
+            y: Number(y.toFixed(2)),
+            favorableRoofM2: Math.round(currentFavorableM2),
+            favorableRatioPct: Math.round(currentFavorablePct),
+            peakKw: Math.round(currentPeakKw),
+            annualMwh: Math.round(currentMwhYear),
+            canopyPct: Number(currentCanopyPct.toFixed(1)),
+            buildingPct: Number(currentBuildingPct.toFixed(1)),
+            maxBuildingHeightM: Number(currentMaxBuildH.toFixed(1)),
+            sunHour: currentHour,
+            sunMonth: currentMonth,
+            sunElevationDeg: Math.round(currentSunElevDeg),
+          });
+          return res.report;
+        },
         getLocationLabel: () => addressInput.value.trim() || 'Zone LiDAR locale',
         getSolarContextLabel: () => `${currentHour}h · Mois ${currentMonth}`,
         captureSnapshot: () => {

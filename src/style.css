@@ -696,6 +696,13 @@ body,
   color: #334155;
 }
 
+.kpi-pdf-notes-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
 .kpi-pdf-item {
   border: 1px solid #cbd5e1;
   border-left: 4px solid #f97316;

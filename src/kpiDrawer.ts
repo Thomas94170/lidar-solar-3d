@@ -17,10 +17,32 @@ export interface KpiQueryRunner {
   syncData: () => Promise<number>;
   runSql: (sql: string) => Promise<SqlQueryResult>;
   askAi?: (prompt: string) => Promise<AiSqlResponse>;
+  generateSummary?: (pinned: PinnedKpiEntry[]) => Promise<string>;
   getLocationLabel?: () => string;
   getSolarContextLabel?: () => string;
   captureSnapshot?: () => string | null;
   onPrint?: () => void;
+}
+
+function buildDefaultReportNotes(
+  location: string,
+  solarContext: string,
+  cellCount: number,
+  pinned: PinnedKpiEntry[]
+): string {
+  const header = [
+    `Zone analysée : ${location} (${cellCount.toLocaleString('fr-FR')} cellules 2m × 2m)`,
+    solarContext ? `Conditions solaires simulées : ${solarContext}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (pinned.length === 0) {
+    return `${header}\n\nSynthèse : pose une question KPI ou épingle un indicateur pour compléter automatiquement ce constat.`;
+  }
+
+  const bullets = pinned.map((p) => `- ${p.title} : ${p.valueLabel} (${p.note})`).join('\n');
+  return `${header}\n\nIndicateurs relevés :\n${bullets}\n\nRecommandation : prioriser les toitures les mieux exposées et vérifier les masques d'ombrage sur place avant dimensionnement.`;
 }
 
 export interface KpiDrawerController {
@@ -65,8 +87,41 @@ export function createKpiDrawer(
   let lastResult: SqlQueryResult | null = null;
   let pinnedKpis: PinnedKpiEntry[] = [];
   let reportNotes = '';
+  let notesEditedByUser = false;
+  let isGeneratingSummary = false;
   let snapshotDataUrl: string | null = null;
   let disposed = false;
+
+  const syncDefaultNotes = () => {
+    if (notesEditedByUser) return;
+    reportNotes = buildDefaultReportNotes(
+      runner.getLocationLabel?.() ?? 'Zone analysée',
+      runner.getSolarContextLabel?.() ?? '',
+      cellCount,
+      pinnedKpis
+    );
+  };
+
+  const pinResult = (result: SqlQueryResult, template: KpiTemplate, explanation: string | null) => {
+    const valueStr = formatPrimaryValue(result);
+    const valueLabel = template.unit ? `${valueStr} ${template.unit}` : valueStr;
+    const solarCtx = runner.getSolarContextLabel?.() ?? '';
+    const noteParts = [solarCtx, `${result.rows.length} ligne(s)`].filter(Boolean);
+    pinnedKpis = [
+      ...pinnedKpis,
+      {
+        id: `${template.id}-${Date.now()}`,
+        title: template.title,
+        valueLabel,
+        note: noteParts.join(' · '),
+        explanation: explanation ?? undefined,
+        columns: [...result.columns],
+        rows: result.rows.slice(0, 20),
+      },
+    ];
+    snapshotDataUrl = runner.captureSnapshot?.() ?? snapshotDataUrl;
+    syncDefaultNotes();
+  };
 
   const renderResultArea = (): HTMLElement => {
     const card = document.createElement('div');
@@ -164,23 +219,7 @@ export function createKpiDrawer(
       pinBtn.textContent = 'Épingler au rapport';
       pinBtn.addEventListener('click', () => {
         if (!lastResult) return;
-        const valueStr = formatPrimaryValue(lastResult);
-        const valueLabel = activeTemplate.unit ? `${valueStr} ${activeTemplate.unit}` : valueStr;
-        const solarCtx = runner.getSolarContextLabel?.() ?? '';
-        const noteParts = [solarCtx, `${lastResult.rows.length} ligne(s)`].filter(Boolean);
-        pinnedKpis = [
-          ...pinnedKpis,
-          {
-            id: `${activeTemplate.id}-${Date.now()}`,
-            title: activeTemplate.title,
-            valueLabel,
-            note: noteParts.join(' · '),
-            explanation: explanationText ?? undefined,
-            columns: [...lastResult.columns],
-            rows: lastResult.rows.slice(0, 20),
-          },
-        ];
-        snapshotDataUrl = runner.captureSnapshot?.() ?? snapshotDataUrl;
+        pinResult(lastResult, activeTemplate, explanationText);
         render();
       });
       actions.appendChild(pinBtn);
@@ -373,6 +412,7 @@ export function createKpiDrawer(
         removeBtn.textContent = '×';
         removeBtn.addEventListener('click', () => {
           pinnedKpis = pinnedKpis.filter((p) => p.id !== item.id);
+          syncDefaultNotes();
           render();
         });
         topRow.append(itemTitle, removeBtn);
@@ -422,10 +462,36 @@ export function createKpiDrawer(
       }
     }
 
+    const notesHeader = document.createElement('div');
+    notesHeader.className = 'kpi-pdf-notes-header';
     const notesLabel = document.createElement('strong');
     notesLabel.className = 'kpi-pdf-section-title';
     notesLabel.textContent = 'Observations & Conclusions';
-    pdfPreview.appendChild(notesLabel);
+    notesHeader.appendChild(notesLabel);
+
+    if (runner.generateSummary) {
+      const aiSummaryBtn = document.createElement('button');
+      aiSummaryBtn.type = 'button';
+      aiSummaryBtn.className = 'hud-btn hud-btn-ai kpi-btn-sm kpi-no-print';
+      aiSummaryBtn.textContent = isGeneratingSummary ? 'Rédaction…' : 'Synthèse IA';
+      aiSummaryBtn.disabled = isGeneratingSummary;
+      aiSummaryBtn.addEventListener('click', async () => {
+        if (!runner.generateSummary || isGeneratingSummary) return;
+        isGeneratingSummary = true;
+        render();
+        try {
+          reportNotes = await runner.generateSummary(pinnedKpis);
+          notesEditedByUser = true;
+        } catch (err) {
+          errorMessage = err instanceof Error ? err.message : String(err);
+        } finally {
+          isGeneratingSummary = false;
+          render();
+        }
+      });
+      notesHeader.appendChild(aiSummaryBtn);
+    }
+    pdfPreview.appendChild(notesHeader);
 
     const notesArea = document.createElement('textarea');
     notesArea.className = 'kpi-pdf-notes kpi-no-print';
@@ -437,6 +503,7 @@ export function createKpiDrawer(
     notesPrintDiv.className = 'kpi-pdf-notes-print';
     notesPrintDiv.textContent = reportNotes || 'Aucune observation saisie.';
     notesArea.addEventListener('input', () => {
+      notesEditedByUser = true;
       reportNotes = notesArea.value;
       notesPrintDiv.textContent = reportNotes || 'Aucune observation saisie.';
     });
@@ -469,6 +536,8 @@ export function createKpiDrawer(
       }
       lastResult = await runner.runSql(aiRes.sql);
       currentSql = lastResult.executedSql;
+      // Épingle automatiquement les questions IA dans le rapport PDF
+      pinResult(lastResult, activeTemplate, explanationText);
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : String(err);
     } finally {
@@ -490,6 +559,7 @@ export function createKpiDrawer(
       }
       lastResult = await runner.runSql(sql);
       currentSql = lastResult.executedSql;
+      syncDefaultNotes();
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : String(err);
     } finally {

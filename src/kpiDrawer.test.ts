@@ -114,6 +114,10 @@ describe('createKpiDrawer', () => {
     await vi.waitFor(() => expect(askAi).toHaveBeenCalledWith('Surface toits Sud ?'));
     await vi.waitFor(() => expect(el.textContent).toContain('Toits orientés Sud'));
     expect(el.textContent).toContain((3210).toLocaleString('fr-FR'));
+    // Auto-épinglé dans le rapport + Observations pré-remplies
+    expect(el.textContent).toContain('Scénarios & KPIs épinglés (1)');
+    const notesArea = el.querySelector('.kpi-pdf-notes') as HTMLTextAreaElement;
+    expect(notesArea.value).toContain('Toits orientés Sud');
 
     drawer.dispose();
   });
