@@ -5,6 +5,9 @@ import { requestAiCommand, requestAiReport, type AiReportPayload, type AiSceneCo
 import { sanitizeAiCommand } from './aiCommandParser';
 import type { CopcTileManager } from './copcTileManager';
 import { findIgnCopcTile, searchFrenchAddress, type AddressCandidate } from './geocoding';
+import { aggregateTileToGridCells, type GridCell } from './gridCells';
+import { createKpiDrawer } from './kpiDrawer';
+import { DuckDbKpiEngine } from './duckdbEngine';
 import { loadLidarBin, type LidarMetadata } from './lidarLoader';
 import { computeUrbanMetrics, type UrbanMetrics } from './metrics';
 import { createMinimap, type MinimapController, type TileFootprint } from './minimap';
@@ -45,6 +48,8 @@ async function init(): Promise<void> {
   const saveViewBtn = document.getElementById('save-view-btn') as HTMLButtonElement | null;
   const captureBtn = document.getElementById('capture-btn') as HTMLButtonElement | null;
   const aiReportBtn = document.getElementById('ai-report-btn') as HTMLButtonElement | null;
+  const kpiSqlBtn = document.getElementById('kpi-sql-btn') as HTMLButtonElement | null;
+  const kpiDrawerEl = document.getElementById('kpi-drawer') as HTMLElement | null;
   const aiCmdForm = document.getElementById('ai-cmd-form') as HTMLFormElement | null;
   const aiCmdInput = document.getElementById('ai-cmd-input') as HTMLInputElement | null;
   const aiCmdSubmit = document.getElementById('ai-cmd-submit') as HTMLButtonElement | null;
@@ -524,6 +529,49 @@ async function init(): Promise<void> {
           targetPos: targetLook.clone().add(camOffset),
           targetLook,
         };
+      });
+    }
+
+    const kpiEngine = new DuckDbKpiEngine();
+    const collectAllGridCells = (): GridCell[] => {
+      const sun = computeSunDirection(currentHour, currentMonth, currentLatitudeDeg);
+      const meshes = tileManager
+        ? tileManager.getPointMeshes()
+        : singleMesh
+          ? [singleMesh]
+          : [];
+      const allCells: GridCell[] = [];
+      meshes.forEach((mesh, idx) => {
+        const posAttr = mesh.geometry.getAttribute('position');
+        const clsAttr = mesh.geometry.getAttribute('aClassification');
+        if (!posAttr || !clsAttr) return;
+        const normAttr = mesh.geometry.getAttribute('aNormal');
+        const meta = mesh.userData.tileMetadata as LidarMetadata | undefined;
+        const cells = aggregateTileToGridCells({
+          positions: posAttr.array as Float32Array,
+          classifications: clsAttr.array as Uint8Array,
+          normals: normAttr ? (normAttr.array as Float32Array) : undefined,
+          sunDirection: sun.direction,
+          originLambertX: meta?.originX ?? sceneOriginX,
+          originLambertY: meta?.originY ?? sceneOriginY,
+          tileId: meta ? `${Math.round(meta.originX)}_${Math.round(meta.originY)}` : `tile_${idx}`,
+        });
+        for (const c of cells) allCells.push(c);
+      });
+      return allCells;
+    };
+
+    if (kpiDrawerEl && kpiSqlBtn) {
+      const kpiDrawer = createKpiDrawer(kpiDrawerEl, {
+        syncData: async () => {
+          const cells = collectAllGridCells();
+          await kpiEngine.replaceGridCells(cells);
+          return cells.length;
+        },
+        runSql: (sql) => kpiEngine.runSql(sql),
+      });
+      kpiSqlBtn.addEventListener('click', () => {
+        kpiDrawer.toggle();
       });
     }
 
