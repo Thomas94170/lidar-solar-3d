@@ -86,9 +86,10 @@ export function createMinimap(
 
   let lastX = NaN;
   let lastY = NaN;
-  let lastFootprintCount = -1;
+  let lastFootprintsKey = '';
   let currentCenterX = 0;
   let currentCenterY = 0;
+  let currentFootprints: TileFootprint[] = [];
   let currentTx = 0;
   let currentTy = 0;
   let currentMetersPerPx = 1;
@@ -103,6 +104,7 @@ export function createMinimap(
 
     currentCenterX = targetX;
     currentCenterY = targetY;
+    currentFootprints = footprints;
     const { lon, lat } = lambert93ToWgs84(targetX, targetY);
     const { tx, ty } = wgs84ToSlippyCoords(lon, lat, MINIMAP_ZOOM);
     currentTx = tx;
@@ -141,7 +143,7 @@ export function createMinimap(
           const img = new Image();
           img.crossOrigin = 'anonymous';
           img.onload = () => {
-            if (!disposed) draw(currentCenterX, currentCenterY, footprints);
+            if (!disposed) draw(currentCenterX, currentCenterY, currentFootprints);
           };
           img.onerror = () => {
             tileCache.set(key, 'error');
@@ -213,16 +215,19 @@ export function createMinimap(
 
   return {
     update: (targetLambertX: number, targetLambertY: number, footprints: TileFootprint[]) => {
+      const fpKey = footprints
+        .map((f) => `${Math.round(f.minX)},${Math.round(f.minY)}`)
+        .join('|');
       if (
         Math.abs(targetLambertX - lastX) < 1.5 &&
         Math.abs(targetLambertY - lastY) < 1.5 &&
-        footprints.length === lastFootprintCount
+        fpKey === lastFootprintsKey
       ) {
         return;
       }
       lastX = targetLambertX;
       lastY = targetLambertY;
-      lastFootprintCount = footprints.length;
+      lastFootprintsKey = fpKey;
       draw(targetLambertX, targetLambertY, footprints);
     },
     dispose: () => {
