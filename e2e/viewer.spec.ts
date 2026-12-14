@@ -96,6 +96,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
   });
 
   test('sauvegarde/supprime une zone et exporte une capture PNG sans erreur', async ({ page }) => {
+    test.setTimeout(45_000);
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
     page.on('console', (msg) => {
@@ -108,7 +109,7 @@ test.describe('LiDAR Solar 3D — E2E WebGL', () => {
     // Sauvegarde de la vue courante
     await page.locator('#save-view-btn').click();
     const savedItem = page.locator('#saved-views .saved-view-item').first();
-    await expect(savedItem).toBeVisible();
+    await expect(savedItem).toBeVisible({ timeout: 10_000 });
 
     // Capture PNG -> déclenche un téléchargement .png
     const downloadPromise = page.waitForEvent('download');

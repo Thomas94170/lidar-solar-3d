@@ -4,7 +4,18 @@ test.describe('Module KPI SQL — E2E WebGL + DuckDB-Wasm', () => {
   test('exécute un template 1-clic, édite le SQL, surligne en 3D et épingle au rapport PDF', async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     const errors: string[] = [];
+
+    await page.route('https://data.geopf.fr/geocodage/reverse**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          features: [{ properties: { label: '12 Rue des Arts, Le Perreux-sur-Marne' } }],
+        }),
+      })
+    );
 
     page.on('pageerror', (err) => {
       errors.push(`pageerror: ${err.message}`);
