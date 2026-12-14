@@ -569,11 +569,17 @@ export default {
       upstreamHeaders.set('Range', rangeHeader);
     }
 
-    const upstreamRes = await fetch(upstreamUrl, {
-      method: request.method,
-      headers: upstreamHeaders,
-      redirect: 'manual',
-    });
+    let upstreamRes: Response;
+    try {
+      upstreamRes = await fetch(upstreamUrl, {
+        method: request.method,
+        headers: upstreamHeaders,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      return new Response('Upstream Timeout', { status: 504, headers: corsHeaders });
+    }
 
     if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
       return new Response('Upstream Redirect Blocked', { status: 502, headers: corsHeaders });

@@ -75,7 +75,13 @@ function createRateLimitedGetter(
         signal: reqSignal,
       });
 
-      if (res.status === 429 || res.status === 503) {
+      if (
+        res.status === 429 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504 ||
+        res.status === 524
+      ) {
         if (attempt === maxRetries) {
           throw new Error(
             `Serveur IGN saturé (HTTP ${res.status}). Réessaie dans quelques secondes.`
