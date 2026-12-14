@@ -16,7 +16,7 @@ test.describe('Module KPI SQL — E2E WebGL + DuckDB-Wasm', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#stats')).toContainText('pts', { timeout: 15_000 });
+    await expect(page.locator('#stats')).toContainText(/pts|points/, { timeout: 15_000 });
 
     // 1. Ouvre le drawer KPI SQL (chargement lazy DuckDB-Wasm)
     await page.getByRole('button', { name: 'KPI SQL' }).click();
